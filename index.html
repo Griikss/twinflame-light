@@ -38,6 +38,7 @@ details{margin-top:10px}summary{color:var(--grey);padding:8px 0}
 <h2>1 · Ленты</h2>
 <div class="card">
   <div class="row"><button class="sec" id="c0">Лента 1</button><button class="sec" id="c1">Лента 2</button></div>
+  <button class="sec" id="probe">Подобрать команду для лент</button><button id="probeOk" style="display:none">ЗАГОРЕЛОСЬ</button><div id="probeInfo" class="muted"></div>
   <div id="bleInfo" class="muted">Приложение ZENGGE должно быть полностью закрыто. Без лент шоу всё равно покажется на экране.</div>
 </div>
 
@@ -583,28 +584,68 @@ async function attach(i){
     $('#c'+i).textContent=`Лента ${i+1}: ${o.dev.name||'подключена'}`;
     $('#bleInfo').textContent=o.chr?`Подключено. Пишу в ${o.chr.uuid.slice(0,8)}. Нажмите «Тест цветов» в настройках.`:'Подключено, но подходящей для записи характеристики нет — скопируйте журнал и пришлите.';
     log(o.chr?`Лента ${i+1}: пишу в ${o.chr.uuid}`:`Лента ${i+1}: нет записываемой характеристики`);
+    // ответы контроллера (ff02) в журнал: помогает определить протокол
+    try{for(const sv of await srv.getPrimaryServices())for(const ch of await sv.getCharacteristics())if(ch.properties.notify&&ch.uuid.startsWith('0000ff02')){await ch.startNotifications();ch.addEventListener('characteristicvaluechanged',e=>{const a=Array.from(new Uint8Array(e.target.value.buffer)).map(x=>x.toString(16).padStart(2,'0')).join(' ');log(`  ответ ленты ${i+1}:`,a);});}}catch(e){log('  уведомления не включились:',e.message);}
   }catch(e){log(`Лента ${i+1}:`,e.message);}
 }
 $('#c0').onclick=()=>connectBle(0);$('#c1').onclick=()=>connectBle(1);
-const hex2=n=>Math.round(n);
-function encode(r,g,b){
+let seq=0;
+const sumb=a=>a.reduce((x,y)=>x+y,0)&255;
+const wrap=P=>{const l=P.length;return Uint8Array.of(0,(seq=(seq+1)&255),0x80,0,0,l,l+1,...P);};
+function hsv(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;let h=0;
+  if(d){h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;h*=60;if(h<0)h+=360;}
+  return[Math.round(h),Math.round(mx?d/mx*100:0),Math.round(mx*100)];}
+const cls=(a)=>Uint8Array.from([...a,sumb(a)]);
+const classicPow=[0x71,0x23,0x0f];
+// варианты команд для контроллеров LEDnetWF (Zengge): какой сработает, подбираем кнопкой
+const CAND=[
+ {id:'wf3b',label:'LEDnetWF 0x3B (HSV)',pow:()=>[wrap([0x0b,...classicPow,sumb(classicPow)])],col:(r,g,b)=>{const[h,s,v]=hsv(r,g,b);const P=[0x0b,0x3b,0xa1,Math.round(h/2),s,v,0,0,0,0,0,0];P.push(sumb(P));return[wrap(P)];}},
+ {id:'wf31',label:'LEDnetWF обёртка + 0x31',pow:()=>[wrap([0x0b,...classicPow,sumb(classicPow)])],col:(r,g,b)=>{const c=[0x31,r,g,b,0,0xf0,0x0f];return[wrap([0x0b,...c,sumb(c)])];}},
+ {id:'wf31b',label:'LEDnetWF обёртка без 0x0B',pow:()=>[wrap([...classicPow,sumb(classicPow)])],col:(r,g,b)=>{const c=[0x31,r,g,b,0,0xf0,0x0f];return[wrap([...c,sumb(c)])];}},
+ {id:'raw31',label:'Классика 0x31 (8 байт)',pow:()=>[cls(classicPow)],col:(r,g,b)=>[cls([0x31,r,g,b,0,0xf0,0x0f])]},
+ {id:'raw31x',label:'Классика 0x31 (9 байт)',pow:()=>[cls(classicPow)],col:(r,g,b)=>[cls([0x31,r,g,b,0,0,0xf0,0x0f])]},
+ {id:'triones',label:'Triones 0x56',pow:()=>[Uint8Array.of(0xcc,0x23,0x33)],col:(r,g,b)=>[Uint8Array.of(0x56,r,g,b,0,0xf0,0xaa)]},
+ {id:'elk',label:'ELK-BLEDOM 0x7E',pow:()=>[Uint8Array.of(0x7e,0x04,0x04,0x01,0xff,0x00,0xef)],col:(r,g,b)=>[Uint8Array.of(0x7e,0x07,0x05,0x03,r,g,b,0x10,0xef)]},
+];
+function curCand(){
   const p=$('#proto').value;
-  if(p==='triones')return Uint8Array.of(0x56,r,g,b,0x00,0xf0,0xaa);
-  if(p==='raw'){
-    const t=$('#rawTpl').value.replace(/\s/g,'').toLowerCase();
-    const h=n=>n.toString(16).padStart(2,'0');
-    const s=t.replace(/rr/g,h(r)).replace(/gg/g,h(g)).replace(/bb/g,h(b));
-    const a=s.match(/../g)||[];return Uint8Array.from(a.map(x=>parseInt(x,16)||0));
+  if(p==='raw'){return{pow:()=>[],col:(r,g,b)=>{const t=$('#rawTpl').value.replace(/\s/g,'').toLowerCase(),h=n=>n.toString(16).padStart(2,'0');
+    const a=t.replace(/rr/g,h(r)).replace(/gg/g,h(g)).replace(/bb/g,h(b)).match(/../g)||[];return[Uint8Array.from(a.map(x=>parseInt(x,16)||0))];}};}
+  return CAND.find(c=>c.id===(p==='auto'?'wf3b':p))||CAND[0];
+}
+$('#proto').innerHTML='<option value="auto">Авто</option>'+CAND.map(c=>`<option value="${c.id}">${c.label}</option>`).join('')+'<option value="raw">Свой шаблон (hex)</option>';
+async function writeAll(o,pk){
+  for(const d of pk){
+    try{if(o.chr.properties.writeWithoutResponse)await o.chr.writeValueWithoutResponse(d);else await o.chr.writeValue(d);}catch(e){o.last='';throw e;}
   }
-  return Uint8Array.of(0x7e,0x07,0x05,0x03,r,g,b,0x10,0xef); // ELK-BLEDOM и совместимые
 }
 function sendBle(i,rgb){
   const o=outs[i];if(!o.chr||o.busy)return;
   const key=rgb.join();if(key===o.last)return;o.last=key;o.busy=true;
-  const data=encode(...rgb);
-  const w=o.chr.properties.writeWithoutResponse?o.chr.writeValueWithoutResponse(data):o.chr.writeValue(data);
-  w.catch(()=>{o.last='';}).finally(()=>o.busy=false);
+  writeAll(o,curCand().col(...rgb)).catch(()=>{}).finally(()=>o.busy=false);
 }
+async function powerOn(){for(const o of outs){if(o.chr){try{await writeAll(o,curCand().pow());}catch(e){}}}}
+/* подбор команды: перебираем варианты, человек говорит, какой сработал */
+let probe=null;
+$('#probe').onclick=async()=>{
+  if(!outs[0].chr&&!outs[1].chr){log('Сначала подключите ленты кнопками «Лента 1» и «Лента 2».');return;}
+  if(probe){probe.stop=true;return;}
+  probe={stop:false,hit:false};$('#probe').textContent='Подбираю… (нажмите, чтобы остановить)';$('#probeOk').style.display='block';
+  for(const c of CAND){
+    if(probe.stop)break;
+    $('#probeInfo').textContent=`Вариант «${c.label}»: смотрите на ленты. Если горят красным, нажмите «ЗАГОРЕЛОСЬ».`;
+    log('Проба команды:',c.label);
+    probe.cur=c;
+    for(const o of outs){if(o.chr){o.last='';try{await writeAll(o,c.pow());await new Promise(r=>setTimeout(r,150));await writeAll(o,c.col(255,0,0));}catch(e){log('  ошибка записи:',e.message);}}}
+    for(let k=0;k<40&&!probe.stop;k++)await new Promise(r=>setTimeout(r,100));
+    if(probe.hit)break;
+  }
+  $('#probeOk').style.display='none';
+  if(!probe.hit){$('#probeInfo').textContent='Ни один вариант не сработал. Нажмите «Скопировать журнал» и пришлите мне.';log('Подбор: ни один вариант не сработал.');}
+  $('#probe').textContent='Подобрать команду для лент';probe=null;
+};
+$('#probeOk').onclick=()=>{if(!probe)return;probe.hit=true;probe.stop=true;const id=probe.cur.id;$('#proto').value=id;$('#proto').dispatchEvent(new Event('input'));
+  $('#probeInfo').textContent='Запомнил: '+probe.cur.label+'. Теперь нажмите «Тест цветов».';log('Сработал вариант:',probe.cur.id,probe.cur.label);};
 let force=null; // тестовые цвета
 async function runTest(seq){
   for(const c of seq){force=c;await new Promise(r=>setTimeout(r,1200));}
@@ -658,7 +699,7 @@ function frame(){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Версия 3. Трек и сценарий уже внутри приложения.');
+log('Версия 4. Трек и сценарий уже внутри приложения.');
 
 </script>
 </body>
