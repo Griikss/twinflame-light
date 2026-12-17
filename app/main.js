@@ -241,13 +241,22 @@ async function attach(i){
     // ответы контроллера (ff02): включаем всегда, без них часть контроллеров молчит
     try{const nch=await (await srv.getPrimaryService(0xffff)).getCharacteristic(0xff02);
       await nch.startNotifications();
-      nch.addEventListener('characteristicvaluechanged',e=>{const bytes=Array.from(new Uint8Array(e.target.value.buffer));log(`  ответ ленты ${i+1}:`,bytes.map(x=>x.toString(16).padStart(2,'0')).join(' '));o.rx.push(...bytes);parseCfg(i);});
+      o.nrx=0;nch.addEventListener('characteristicvaluechanged',e=>{const bytes=Array.from(new Uint8Array(e.target.value.buffer));if(++o.nrx<=2)log(`  ответ ленты ${i+1}:`,bytes.map(x=>x.toString(16).padStart(2,'0')).join(' '));o.rx.push(...bytes);parseState(i,bytes);parseCfg(i);});
       log(`  лента ${i+1}: уведомления включены`);
     }catch(e){log(`  лента ${i+1}: уведомления не включились:`,e.message);}
   }catch(e){log(`Лента ${i+1}:`,e.message);}
 }
 $('#c0').onclick=()=>connectBle(0);$('#c1').onclick=()=>connectBle(1);
 let seq=0;
+/* ответ контроллера: {"code":0,"payload":"81A3..."}; в 81-кадре байты 11-12 = число точек */
+function parseState(i,bytes){
+  try{const txt=String.fromCharCode(...bytes.slice(8));const m=txt.match(/"payload":"([0-9A-Fa-f]+)"/);if(!m)return;
+    const b=m[1].match(/../g).map(x=>parseInt(x,16));
+    if(b[0]===0x81&&b.length>=13){const o=outs[i],n=(b[11]<<8)+b[12];
+      if(!o.model){o.model=b[1];log(`  лента ${i+1}: модель 0x${b[1].toString(16).toUpperCase()}, точек ${n}`);}
+      if(n>0&&n<=2048&&o.pixels!==n){o.pixels=n;}}
+  }catch(e){}
+}
 function parseCfg(i){const o=outs[i],b=o.rx;if(b.length>400)b.splice(0,b.length-400);
   for(let k=10;k+5<b.length;k++){if(b[k]===0&&b[k+1]===0x63&&b[0]!==undefined){const px=(b[k+2]<<8)+b[k+3];if(px>0&&px<=2048){o.pixels=px;o.segs=b[k+5];log(`  лента ${i+1}: пикселей в сегменте ${px}, сегментов ${b[k+5]}`);b.length=0;return;}}}}
 const sumb=a=>a.reduce((x,y)=>x+y,0)&255;
@@ -298,13 +307,27 @@ function curCand(){
 }
 $('#proto').innerHTML='<option value="auto">Авто</option>'+CAND.map(c=>`<option value="${c.id}">${c.label}</option>`).join('')+'<option value="raw">Свой шаблон (hex)</option>';
 async function writeAll(o,pk){
-  const ch=+$('#chunk2').value;
-  for(const d0 of pk){
-    const parts=[];if(ch>0&&d0.length>ch){for(let k=0;k<d0.length;k+=ch)parts.push(d0.subarray(k,k+ch));}else parts.push(d0);
-    for(const d of parts){
-      try{if(o.chr.properties.writeWithoutResponse)await o.chr.writeValueWithoutResponse(d);else await o.chr.writeValue(d);}catch(e){o.last='';throw e;}
-    }
+  for(const d of pk){
+    try{if(o.chr.properties.writeWithoutResponse)await o.chr.writeValueWithoutResponse(d);else await o.chr.writeValue(d);}catch(e){o.last='';throw e;}
   }
+}
+/* длинная команда -> пакеты транспорта LEDnetWF (как в приложении ZENGGE):
+   один пакет: 00 SS 80 00 TH TL (n+1) 0B data
+   несколько:  40 SS 00 00 TH TL (max-7) 0B data… / 40 SS IH IL LL data… (последний с флагом 0x8000) */
+function segPackets(P,type){
+  const max=+$('#seg').value||180,total=P.length;seq=(seq+1)&255;const s=seq;
+  if(total<=max-8)return[Uint8Array.from([0,s,0x80,0,(total>>8)&255,total&255,(total+1)&255,type,...P])];
+  const first=max-8,out=[Uint8Array.from([0x40,s,0,0,(total>>8)&255,total&255,(first+1)&255,type,...P.slice(0,first)])];
+  const step=max-5,offs=[];for(let k=first;k<total;k+=step)offs.push(k);
+  offs.forEach((st,ix)=>{const c=P.slice(st,st+step),fr=(ix+1)|(ix===offs.length-1?0x8000:0);out.push(Uint8Array.from([0x40,s,fr>>8,fr&255,c.length,...c]));});
+  return out;
+}
+/* картинка по всем точкам ленты (A3 «static colourful»): 59 LH LL {R G B}×N NH NL режим скорость направление сумма */
+function frame59(list,mode=1,speed=100,dir=1){
+  const n=list.length,len=3*n+9,P=[0x59,(len>>8)&255,len&255];
+  for(const c of list)P.push(c[0]&255,c[1]&255,c[2]&255);
+  P.push((n>>8)&255,n&255,mode,speed,dir);P.push(sumb(P));
+  return segPackets(P,0x0b);
 }
 function sendBle(i,rgb){
   const o=outs[i];if(!o.chr||o.busy)return;
@@ -334,10 +357,10 @@ $('#probe').onclick=async()=>{
 $('#probeOk').onclick=()=>{if(!probe)return;probe.hit=true;probe.stop=true;const id=probe.cur.id;$('#proto').value=id;$('#proto').dispatchEvent(new Event('input'));
   $('#probeInfo').textContent='Запомнил: '+probe.cur.label+'. Теперь нажмите «Тест цветов».';log('Сработал вариант:',probe.cur.id,probe.cur.label);};
 function pointsFor(i){const v=+$('#pts').value;return v>0?v:(outs[i].pixels||30);}
-function sendZones(i,list){
+function sendPix(i,list){
   const o=outs[i];if(!o.chr||o.busy)return;
   const key=list.map(c=>c.join()).join('|');if(key===o.last)return;o.last=key;o.busy=true;
-  writeAll(o,[a3Zones(list,pointsFor(i))]).catch(()=>{}).finally(()=>o.busy=false);
+  writeAll(o,frame59(list)).then(()=>{o.pixOk=(o.pixOk||0)+1;}).catch(e=>{if(!o.pixErr){o.pixErr=1;log(`лента ${i+1}: ошибка кадра:`,e.message);}}).finally(()=>o.busy=false);
 }
 let force=null; // тестовые цвета
 async function runTest(seq){
@@ -347,10 +370,10 @@ async function runTest(seq){
 $('#testCol').onclick=()=>runTest([[[255,0,0],[255,0,0]],[[0,255,0],[0,255,0]],[[0,0,255],[0,0,255]],[[0,0,0],[0,0,0]]]);
 $('#testZones').onclick=async()=>{
   const sw=[];for(let i=0;i<2;i++)sw.push(i);
-  for(let rep=0;rep<12;rep++){
-    for(const i of sw){const P=pointsFor(i),list=[];for(let k=0;k<P;k++){const on=Math.abs(k-((rep*P/12)|0))<Math.max(2,P/12);list.push(on?[255,40,0]:[0,0,40]);}
-      const o=outs[i];if(o.chr){o.last='';try{await writeAll(o,[a3Zones(list,P)]);}catch(e){log('ошибка записи зон:',e.message);}}}
-    await new Promise(r=>setTimeout(r,500));
+  log('Тест по пикселям: точек',pointsFor(0),'и',pointsFor(1));for(let rep=0;rep<24;rep++){
+    for(const i of sw){const P=pointsFor(i),list=[];for(let k=0;k<P;k++){const on=Math.abs(k-((rep*P/24)|0))<Math.max(1,P/20);list.push(on?[255,40,0]:[0,0,40]);}
+      const o=outs[i];if(o.chr){o.last='';try{await writeAll(o,frame59(list));}catch(e){log('ошибка записи кадра:',e.message);}}}
+    await new Promise(r=>setTimeout(r,250));
   }
   log('Тест по пикселям закончен. Бегала красная точка по синему фону? Если нет, напишите, что видели.');
 };
@@ -358,9 +381,9 @@ $('#testDir').onclick=()=>runTest([[[255,0,0],[0,0,255]],[[0,0,0],[0,0,0]]]);
 $('#copyLog').onclick=async()=>{try{await navigator.clipboard.writeText(logEl.textContent);log('Журнал скопирован.');}catch(e){log('Не удалось скопировать: выделите текст журнала вручную.');}};
 
 /* ---------- настройки: сохранение ---------- */
-const SET=['lead','bri','swap','rev','off','proto','rawTpl','outmode','chunk2','pts'];
+const SET=['lead','bri','swap','rev','off','proto','rawTpl','outmode3','seg','pts','fps'];
 try{const s=JSON.parse(localStorage.tfset||'{}');SET.forEach(k=>{if(s[k]!==undefined)$('#'+k).value=s[k];});}catch(e){}
-function syncLabels(){$('#leadV').textContent=$('#lead').value;$('#briV').textContent=$('#bri').value;$('#offV').textContent=$('#off').value;}
+function syncLabels(){$('#leadV').textContent=$('#lead').value;$('#briV').textContent=$('#bri').value;$('#offV').textContent=$('#off').value;$('#fpsV').textContent=$('#fps').value;}
 SET.forEach(k=>$('#'+k).addEventListener('input',()=>{syncLabels();try{localStorage.tfset=JSON.stringify(Object.fromEntries(SET.map(k=>[k,$('#'+k).value])));}catch(e){}}));
 syncLabels();
 
@@ -375,15 +398,17 @@ function ringToStrips(rgb){
   }
   return sums.map(s=>s.map(v=>v/(L/2)));
 }
-function ringToZones(rgb,bri){
-  const rev=$('#rev').value==='1',sh=Math.round($('#off').value/360*L),sw=$('#swap').value==='1';
-  const half=L/2,zs=[[],[]];
-  for(let i=0;i<L;i++){
-    let j=rev?L-1-i:i;j=(j+sh)%L;
-    let z=j<half?0:1;if(sw)z=1-z;
-    zs[z][j%half]=[Math.round(clamp(rgb[i*3]*bri,0,255)),Math.round(clamp(rgb[i*3+1]*bri,0,255)),Math.round(clamp(rgb[i*3+2]*bri,0,255))];
+/* кольцо из n0+n1 точек: первая половина — лента 1 (или 2 при «поменять»), вторая — другая */
+function ringToPix(t,bri){
+  const sw=$('#swap').value==='1',n=[pointsFor(sw?1:0),pointsFor(sw?0:1)],R=n[0]+n[1];
+  const f=TFShow.frame(t,R).rgb,rev=$('#rev').value==='1',sh=Math.round($('#off').value/360*R);
+  const zs=[new Array(n[0]),new Array(n[1])];
+  for(let i=0;i<R;i++){
+    let j=rev?R-1-i:i;j=(j+sh)%R;
+    const z=j<n[0]?0:1,k=z?j-n[0]:j;
+    zs[z][k]=[Math.round(clamp(f[i*3]*bri,0,255)),Math.round(clamp(f[i*3+1]*bri,0,255)),Math.round(clamp(f[i*3+2]*bri,0,255))];
   }
-  return zs;
+  return sw?[zs[1],zs[0]]:zs;
 }
 /* ---------- главный цикл ---------- */
 const cv=$('#prev'),g=cv.getContext('2d');
@@ -406,11 +431,14 @@ function frame(){
   // ленты
   let zc=force||ringToStrips(rgb);
   zc=zc.map(c=>c.map(x=>Math.round(clamp(x*bri,0,255))));
-  if($('#outmode').value==='zones'&&!force&&curCand().id==='a3'){
-    if(now-lastSend>50){lastSend=now;ringToZones(rgb,bri).forEach((z,i)=>sendZones(i,z));}
+  const pix=$('#outmode3').value==='pix'&&!force&&['bt3b','auto'].includes($('#proto').value);
+  if(pix){
+    if(now-lastSend>1000/(+$('#fps').value||20)){lastSend=now;
+      const zs=(S.armed&&S.locked&&t>=0)?ringToPix(Math.min(t,END),bri):[0,1].map(i=>new Array(pointsFor(i)).fill([0,0,0]));
+      zs.forEach((z,i)=>sendPix(i,z));}
   }else if(now-lastSend>40){lastSend=now;zc.forEach((c,i)=>sendBle(i,c));}
   window.__tf={zc,t,locked:S.locked};
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Версия 6. Трек и сценарий уже внутри приложения.');
+log('Версия 7. Трек и сценарий уже внутри приложения.');
