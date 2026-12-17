@@ -17,9 +17,10 @@
   const adist = (a, b) => Math.abs(wd(a, b));
 
   const PAL = { soft: { ruby: [235, 0, 22], ember: [255, 64, 0], amber: [255, 135, 0], spark: [255, 196, 10], hot: [255, 214, 40] },
-    vivid: { ruby: [255, 0, 6], ember: [255, 38, 0], amber: [255, 105, 0], spark: [255, 170, 0], hot: [255, 200, 0] } };
+    vivid: { ruby: [255, 0, 6], ember: [255, 38, 0], amber: [255, 105, 0], spark: [255, 170, 0], hot: [255, 200, 0] },
+    deep: { ruby: [255, 0, 0], ember: [255, 18, 0], amber: [255, 48, 0], spark: [255, 95, 0], hot: [255, 125, 0] } };
   let GG = 1;
-  function setStyle(n) { Object.assign(C, PAL[n] || PAL.soft); GG = n === 'vivid' ? 1.35 : 1; }
+  function setStyle(n) { Object.assign(C, PAL[n] || PAL.soft); GG = n === 'vivid' ? 1.35 : n === 'deep' ? 1.7 : 1; }
   let D = null, SEC = null;
   function init(data) { D = data; SEC = null; }
   function bis(a, t) { let lo = 0, hi = a.length - 1, k = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (a[m] <= t) { k = m; lo = m + 1; } else hi = m - 1; } return k; }

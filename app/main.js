@@ -236,7 +236,7 @@ async function attach(i){
     $('#c'+i).textContent=`Лента ${i+1}: ${o.dev.name||'подключена'}`;
     $('#bleInfo').textContent=o.chr?`Подключено. Пишу в ${o.chr.uuid.slice(0,8)}. Нажмите «Тест цветов» в настройках.`:'Подключено, но подходящей для записи характеристики нет — скопируйте журнал и пришлите.';
     log(o.chr?`Лента ${i+1}: пишу в ${o.chr.uuid}`:`Лента ${i+1}: нет записываемой характеристики`);
-    if(o.chr){setTimeout(async()=>{try{await writeAll(o,[btInit()]);await new Promise(r=>setTimeout(r,400));await writeAll(o,[a3Query()]);}catch(e){log('  ошибка запроса:',e.message);}},600);}
+    if(o.chr){setTimeout(async()=>{try{await writeAll(o,[btInit()]);await new Promise(r=>setTimeout(r,400));await writeAll(o,[btCfgQuery()]);}catch(e){log('  ошибка запроса:',e.message);}},600);}
     o.rx=[];
     // ответы контроллера (ff02): включаем всегда, без них часть контроллеров молчит
     try{const nch=await (await srv.getPrimaryService(0xffff)).getCharacteristic(0xff02);
@@ -252,6 +252,9 @@ let seq=0;
 function parseState(i,bytes){
   try{const txt=String.fromCharCode(...bytes.slice(8));const m=txt.match(/"payload":"([0-9A-Fa-f]+)"/);if(!m)return;
     const b=m[1].match(/../g).map(x=>parseInt(x,16));
+    if(b[0]===0x63&&b.length>=9){const o=outs[i];o.cfg=b;o.cfgPts=(b[1]<<8)+b[2];o.cfgSeg=(b[3]<<8)+b[4];
+      log(`  лента ${i+1}: настройки ленты — точек ${o.cfgPts}, сегментов ${o.cfgSeg}, всего светодиодов ${o.cfgPts*o.cfgSeg}, микросхема №${b[5]}, порядок цветов №${b[6]}`);
+      if(o.cfgSeg>1)log(`  ВНИМАНИЕ: картинка из ${o.cfgPts} точек повторяется ${o.cfgSeg} раз по ленте. Нажмите «Настроить ленты: каждая точка отдельно».`);}
     if(b[0]===0x81&&b.length>=13){const o=outs[i],n=(b[11]<<8)+b[12];
       if(!o.model){o.model=b[1];log(`  лента ${i+1}: модель 0x${b[1].toString(16).toUpperCase()}, точек ${n}`);}
       if(o.mode!==b[3]){o.mode=b[3];log(`  лента ${i+1}: режим контроллера 0x${b[3].toString(16)} (${b[3]===0x61?'один цвет':'другой'}), байты ${b.slice(2,11).map(x=>x.toString(16).padStart(2,'0')).join(' ')}`);}
@@ -276,6 +279,7 @@ const btPower=()=>tr(0x0b,[0x71,0x23,0x0f,0xa3]);
 const a3Power=()=>outer(withSum([0x71,0x23,0x0f]));
 const a3Color=(r,g,b)=>outer(withSum([0x41,1,r,g,b,0,0,0,0x60,0xff,0,0]));
 const a3Query=()=>outer(withSum([0x63,0x12,0x21,0x0f]));
+const btCfgQuery=()=>tr(0x0a,withSum([0x63,0x12,0x21,0xf0]));
 function a3Zones(list,points){ // list: [[r,g,b],...] -> points цветов по ленте
   const body=[0x59,((9+points*3)>>8)&255,(9+points*3)&255];
   const size=Math.max(1,Math.floor(points/list.length));let rem=points,last=list[0];
@@ -369,6 +373,38 @@ let pixHold=false; // во время пиксельных тестов глав
 async function pixTest(frames,ms){pixHold=true;try{for(const fr of frames){for(let i=0;i<2;i++){const o=outs[i];if(o.chr){o.last='';try{await writeAll(o,frame59(fr(i,pointsFor(i))),true);}catch(e){log('ошибка:',e.message);}}}await new Promise(r=>setTimeout(r,ms));}}finally{pixHold=false;outs.forEach(o=>o.last='');}}
 $('#testFlash').onclick=async()=>{log('Тест вспышек: 8 раз полная яркость / полная темнота.');const A=[255,140,0],K=[0,0,0];const fr=[];for(let k=0;k<16;k++)fr.push((i,P)=>new Array(P).fill(k%2?K:A));await pixTest(fr,300);log('Тест вспышек закончен. Были чёткие вспышки до полной темноты?');};
 $('#testHalf').onclick=async()=>{log('Тест половин: на каждой ленте первая половина красная, вторая синяя, 1-я точка белая.');await pixTest([(i,P)=>Array.from({length:P},(_,k)=>k===0?[255,255,255]:k<P/2?[255,0,0]:[0,0,255])],4000);log('Сколько раз чередуются красный и синий по одной ленте? Одна красная и одна синяя часть, или много?');};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+$('#diag').onclick=async()=>{
+  const act=outs.filter(o=>o.chr);if(!act.length){log('Сначала подключите ленты.');return;}
+  pixHold=true;
+  try{
+    log('=== ДИАГНОСТИКА ===');
+    for(const o of act){o.cfg=null;await writeAll(o,[btCfgQuery()]);await sleep(500);await writeAll(o,[btInit()]);await sleep(500);}
+    for(let i=0;i<2;i++){const o=outs[i];if(!o.chr)continue;log(`лента ${i+1}: модель 0x${(o.model||0).toString(16)}, точек в кадре ${pointsFor(i)}`+(o.cfg?'':' (настройки лента не прислала)'));}
+    // скорость: 30 кадров подряд
+    for(let i=0;i<2;i++){const o=outs[i];if(!o.chr)continue;const P=pointsFor(i);let ok=0;const t0=performance.now();
+      for(let k=0;k<30;k++){const v=k%2?255:0;try{await writeAll(o,frame59(new Array(P).fill([v,0,0])),true);ok++;}catch(e){}}
+      const dt=(performance.now()-t0)/1000;log(`лента ${i+1}: скорость — ${ok} кадров по ${P} точек за ${dt.toFixed(1)} с = ${(ok/dt).toFixed(1)} кадров в секунду`);}
+    log('Сейчас: красный плавно от темноты до полной яркости (5 с). Смотрите, видно ли плавное нарастание.');
+    for(let k=0;k<=25;k++){const v=Math.round(255*Math.pow(k/25,2));for(const o of act){o.last='';try{await writeAll(o,frame59(new Array(pointsFor(outs.indexOf(o))).fill([v,0,0])),true);}catch(e){}}await sleep(200);}
+    const SW=[['чистый красный',[255,0,0]],['рубиново-оранжевый',[255,25,0]],['огненно-оранжевый',[255,60,0]],['янтарный',[255,100,0]],['жёлтый (как в «насыщенной» палитре)',[255,170,0]],['жёлтый поглубже',[255,120,0]]];
+    for(const [nm,c] of SW){log('Цвет: '+nm+' ('+c.join(',')+')');for(const o of act){try{await writeAll(o,frame59(new Array(pointsFor(outs.indexOf(o))).fill(c)),true);}catch(e){}}await sleep(2500);}
+    log('Сейчас: бегущая комета по каждой ленте (5 с).');
+    for(let k=0;k<50;k++){for(let i=0;i<2;i++){const o=outs[i];if(!o.chr)continue;const P=pointsFor(i),h=Math.round(k/50*P*2)%P,list=[];for(let q=0;q<P;q++){const d=(h-q+P)%P;list.push(d<P/8?[255,Math.round(60*(1-d/(P/8))),0].map(x=>Math.round(x*(1-d/(P/8)))):[0,0,0]);}try{await writeAll(o,frame59(list),true);}catch(e){}}await sleep(100);}
+    log('=== ДИАГНОСТИКА ЗАКОНЧЕНА. Скопируйте журнал и напишите: было ли плавное нарастание красного, какие цвета понравились, была ли видна одна комета. ===');
+  }finally{pixHold=false;outs.forEach(o=>o.last='');}
+};
+$('#fixCfg').onclick=async()=>{
+  for(let i=0;i<2;i++){const o=outs[i];if(!o.chr)continue;
+    if(!o.cfg){await writeAll(o,[btCfgQuery()]);await sleep(800);}
+    if(!o.cfg){log(`лента ${i+1}: не получил её настройки, менять не буду. Поставьте в ZENGGE points ${'=' } 300, segments = 1.`);continue;}
+    const total=Math.min(2048,Math.max(1,o.cfgPts*o.cfgSeg)),P=Math.min(total,+$('#fixPts').value||total);
+    const c=o.cfg,cmd=[0x62,(P>>8)&255,P&255,0,1,c[5],c[6],c[7]||30,c[8]||10,0xf0];
+    log(`лента ${i+1}: ставлю ${P} точек × 1 сегмент (микросхема и порядок цветов прежние)`);
+    try{await writeAll(o,[tr(0x0b,withSum(cmd))]);await sleep(800);o.cfg=null;await writeAll(o,[btCfgQuery()]);await sleep(500);await writeAll(o,[btInit()]);}catch(e){log('ошибка:',e.message);}
+  }
+  log('Готово. Если лента пишет «точек 300, сегментов 1», запускайте «Тест: половины ленты».');
+};
 let force=null; // тестовые цвета
 async function runTest(seq){
   for(const c of seq){force=c;await new Promise(r=>setTimeout(r,1200));}
@@ -388,7 +424,7 @@ $('#testDir').onclick=()=>runTest([[[255,0,0],[0,0,255]],[[0,0,0],[0,0,0]]]);
 $('#copyLog').onclick=async()=>{try{await navigator.clipboard.writeText(logEl.textContent);log('Журнал скопирован.');}catch(e){log('Не удалось скопировать: выделите текст журнала вручную.');}};
 
 /* ---------- настройки: сохранение ---------- */
-const SET=['lead','bri','swap','rev','off','proto','rawTpl','outmode3','seg','pts','fps','wmode'];
+const SET=['lead','bri','swap','rev','off','proto','rawTpl','outmode3','seg','pts','fps','wmode','ledpal','fixPts'];
 try{const s=JSON.parse(localStorage.tfset||'{}');SET.forEach(k=>{if(s[k]!==undefined)$('#'+k).value=s[k];});}catch(e){}
 function syncLabels(){$('#leadV').textContent=$('#lead').value;$('#briV').textContent=$('#bri').value;$('#offV').textContent=$('#off').value;$('#fpsV').textContent=$('#fps').value;}
 SET.forEach(k=>$('#'+k).addEventListener('input',()=>{syncLabels();try{localStorage.tfset=JSON.stringify(Object.fromEntries(SET.map(k=>[k,$('#'+k).value])));}catch(e){}}));
@@ -408,7 +444,7 @@ function ringToStrips(rgb){
 /* кольцо из n0+n1 точек: первая половина — лента 1 (или 2 при «поменять»), вторая — другая */
 function ringToPix(t,bri){
   const sw=$('#swap').value==='1',n=[pointsFor(sw?1:0),pointsFor(sw?0:1)],R=n[0]+n[1];
-  const f=TFShow.frame(t,R).rgb,rev=$('#rev').value==='1',sh=Math.round($('#off').value/360*R);
+  const pal=$('#ledpal').value;if(pal!=='vivid')TFShow.setStyle(pal);const f=TFShow.frame(t,R).rgb;if(pal!=='vivid')TFShow.setStyle('vivid');const rev=$('#rev').value==='1',sh=Math.round($('#off').value/360*R);
   const zs=[new Array(n[0]),new Array(n[1])];
   for(let i=0;i<R;i++){
     let j=rev?R-1-i:i;j=(j+sh)%R;
@@ -449,4 +485,4 @@ function frame(){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Версия 9. Трек и сценарий уже внутри приложения.');
+log('Версия 10. Трек и сценарий уже внутри приложения.');

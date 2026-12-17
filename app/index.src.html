@@ -38,6 +38,10 @@ details{margin-top:10px}summary{color:var(--grey);padding:8px 0}
 <h2>1 · Ленты</h2>
 <div class="card">
   <div class="row"><button class="sec" id="c0">Лента 1</button><button class="sec" id="c1">Лента 2</button></div>
+  <button id="diag">Диагностика лент (узнать всё у контроллера)</button>
+  <button class="sec" id="fixCfg">Настроить ленты: каждая точка отдельно</button>
+  <div class="muted">Точек на ленту для настройки (пусто = все светодиоды ленты)</div>
+  <input id="fixPts" type="text" placeholder="все" inputmode="numeric">
   <button class="sec" id="probe">Подобрать команду для лент</button><button id="probeOk" style="display:none">ЗАГОРЕЛОСЬ</button><div id="probeInfo" class="muted"></div>
   <div id="bleInfo" class="muted">Приложение ZENGGE должно быть полностью закрыто. Без лент шоу всё равно покажется на экране.</div>
 </div>
@@ -74,6 +78,8 @@ details{margin-top:10px}summary{color:var(--grey);padding:8px 0}
   <input id="pts" type="text" placeholder="авто" inputmode="numeric">
   <div class="muted">Скорость кадров: <span id="fpsV">20</span> в секунду</div>
   <input id="fps" type="range" min="5" max="40" step="1" value="20">
+  <div class="muted">Цвета на лентах</div>
+  <select id="ledpal"><option value="deep">глубокие (для светодиодов: красный и жёлтый без «соломы»)</option><option value="vivid">как в превью</option></select>
   <div class="muted">Отправка кадров</div>
   <select id="wmode"><option value="resp">с подтверждением (без очереди, без запаздывания)</option><option value="fast">без подтверждения (быстрее, может копиться очередь)</option></select>
   <button class="sec" id="testFlash">Тест: вспышки яркость / темнота</button>
