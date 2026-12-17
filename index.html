@@ -74,6 +74,10 @@ details{margin-top:10px}summary{color:var(--grey);padding:8px 0}
   <input id="pts" type="text" placeholder="авто" inputmode="numeric">
   <div class="muted">Скорость кадров: <span id="fpsV">20</span> в секунду</div>
   <input id="fps" type="range" min="5" max="40" step="1" value="20">
+  <div class="muted">Отправка кадров</div>
+  <select id="wmode"><option value="resp">с подтверждением (без очереди, без запаздывания)</option><option value="fast">без подтверждения (быстрее, может копиться очередь)</option></select>
+  <button class="sec" id="testFlash">Тест: вспышки яркость / темнота</button>
+  <button class="sec" id="testHalf">Тест: половины ленты (красная / синяя)</button>
   <button class="sec" id="testZones">Тест по пикселям: бегущая точка</button>
   <button class="sec" id="testCol">Тест цветов (красный/зелёный/синий)</button>
   <button class="sec" id="testDir">Тест направления: лента 1 красная, лента 2 синяя</button>
@@ -611,6 +615,7 @@ function parseState(i,bytes){
     const b=m[1].match(/../g).map(x=>parseInt(x,16));
     if(b[0]===0x81&&b.length>=13){const o=outs[i],n=(b[11]<<8)+b[12];
       if(!o.model){o.model=b[1];log(`  лента ${i+1}: модель 0x${b[1].toString(16).toUpperCase()}, точек ${n}`);}
+      if(o.mode!==b[3]){o.mode=b[3];log(`  лента ${i+1}: режим контроллера 0x${b[3].toString(16)} (${b[3]===0x61?'один цвет':'другой'}), байты ${b.slice(2,11).map(x=>x.toString(16).padStart(2,'0')).join(' ')}`);}
       if(n>0&&n<=2048&&o.pixels!==n){o.pixels=n;}}
   }catch(e){}
 }
@@ -663,9 +668,9 @@ function curCand(){
   return CAND.find(c=>c.id===(p==='auto'?'bt3b':p))||CAND[0];
 }
 $('#proto').innerHTML='<option value="auto">Авто</option>'+CAND.map(c=>`<option value="${c.id}">${c.label}</option>`).join('')+'<option value="raw">Свой шаблон (hex)</option>';
-async function writeAll(o,pk){
+async function writeAll(o,pk,resp){
   for(const d of pk){
-    try{if(o.chr.properties.writeWithoutResponse)await o.chr.writeValueWithoutResponse(d);else await o.chr.writeValue(d);}catch(e){o.last='';throw e;}
+    try{if(resp&&o.chr.properties.write)await o.chr.writeValueWithResponse(d);else if(o.chr.properties.writeWithoutResponse)await o.chr.writeValueWithoutResponse(d);else await o.chr.writeValue(d);}catch(e){o.last='';throw e;}
   }
 }
 /* длинная команда -> пакеты транспорта LEDnetWF (как в приложении ZENGGE):
@@ -717,8 +722,13 @@ function pointsFor(i){const v=+$('#pts').value;return v>0?v:(outs[i].pixels||30)
 function sendPix(i,list){
   const o=outs[i];if(!o.chr||o.busy)return;
   const key=list.map(c=>c.join()).join('|');if(key===o.last)return;o.last=key;o.busy=true;
-  writeAll(o,frame59(list)).then(()=>{o.pixOk=(o.pixOk||0)+1;}).catch(e=>{if(!o.pixErr){o.pixErr=1;log(`лента ${i+1}: ошибка кадра:`,e.message);}}).finally(()=>o.busy=false);
+  writeAll(o,frame59(list),$('#wmode').value==='resp').then(()=>{o.nOk=(o.nOk||0)+1;}).catch(e=>{o.nErr=(o.nErr||0)+1;if(o.nErr<=3)log(`лента ${i+1}: ошибка кадра:`,e.message);}).finally(()=>o.busy=false);
 }
+setInterval(()=>{outs.forEach((o,i)=>{if(o.chr&&(o.nOk||o.nErr)){log(`лента ${i+1}: за 5 с кадров ${o.nOk||0}, ошибок ${o.nErr||0}`);o.nOk=0;o.nErr=0;}});},5000);
+let pixHold=false; // во время пиксельных тестов главный цикл не пишет
+async function pixTest(frames,ms){pixHold=true;try{for(const fr of frames){for(let i=0;i<2;i++){const o=outs[i];if(o.chr){o.last='';try{await writeAll(o,frame59(fr(i,pointsFor(i))),true);}catch(e){log('ошибка:',e.message);}}}await new Promise(r=>setTimeout(r,ms));}}finally{pixHold=false;outs.forEach(o=>o.last='');}}
+$('#testFlash').onclick=async()=>{log('Тест вспышек: 8 раз полная яркость / полная темнота.');const A=[255,140,0],K=[0,0,0];const fr=[];for(let k=0;k<16;k++)fr.push((i,P)=>new Array(P).fill(k%2?K:A));await pixTest(fr,300);log('Тест вспышек закончен. Были чёткие вспышки до полной темноты?');};
+$('#testHalf').onclick=async()=>{log('Тест половин: на каждой ленте первая половина красная, вторая синяя, 1-я точка белая.');await pixTest([(i,P)=>Array.from({length:P},(_,k)=>k===0?[255,255,255]:k<P/2?[255,0,0]:[0,0,255])],4000);log('Сколько раз чередуются красный и синий по одной ленте? Одна красная и одна синяя часть, или много?');};
 let force=null; // тестовые цвета
 async function runTest(seq){
   for(const c of seq){force=c;await new Promise(r=>setTimeout(r,1200));}
@@ -738,7 +748,7 @@ $('#testDir').onclick=()=>runTest([[[255,0,0],[0,0,255]],[[0,0,0],[0,0,0]]]);
 $('#copyLog').onclick=async()=>{try{await navigator.clipboard.writeText(logEl.textContent);log('Журнал скопирован.');}catch(e){log('Не удалось скопировать: выделите текст журнала вручную.');}};
 
 /* ---------- настройки: сохранение ---------- */
-const SET=['lead','bri','swap','rev','off','proto','rawTpl','outmode3','seg','pts','fps'];
+const SET=['lead','bri','swap','rev','off','proto','rawTpl','outmode3','seg','pts','fps','wmode'];
 try{const s=JSON.parse(localStorage.tfset||'{}');SET.forEach(k=>{if(s[k]!==undefined)$('#'+k).value=s[k];});}catch(e){}
 function syncLabels(){$('#leadV').textContent=$('#lead').value;$('#briV').textContent=$('#bri').value;$('#offV').textContent=$('#off').value;$('#fpsV').textContent=$('#fps').value;}
 SET.forEach(k=>$('#'+k).addEventListener('input',()=>{syncLabels();try{localStorage.tfset=JSON.stringify(Object.fromEntries(SET.map(k=>[k,$('#'+k).value])));}catch(e){}}));
@@ -789,7 +799,8 @@ function frame(){
   let zc=force||ringToStrips(rgb);
   zc=zc.map(c=>c.map(x=>Math.round(clamp(x*bri,0,255))));
   const pix=$('#outmode3').value==='pix'&&!force&&['bt3b','auto'].includes($('#proto').value);
-  if(pix){
+  if(pixHold){}
+  else if(pix){
     if(now-lastSend>1000/(+$('#fps').value||20)){lastSend=now;
       const zs=(S.armed&&S.locked&&t>=0)?ringToPix(Math.min(t,END),bri):[0,1].map(i=>new Array(pointsFor(i)).fill([0,0,0]));
       zs.forEach((z,i)=>sendPix(i,z));}
@@ -798,7 +809,7 @@ function frame(){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Версия 7. Трек и сценарий уже внутри приложения.');
+log('Версия 8. Трек и сценарий уже внутри приложения.');
 
 </script>
 </body>

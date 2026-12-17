@@ -74,6 +74,10 @@ details{margin-top:10px}summary{color:var(--grey);padding:8px 0}
   <input id="pts" type="text" placeholder="авто" inputmode="numeric">
   <div class="muted">Скорость кадров: <span id="fpsV">20</span> в секунду</div>
   <input id="fps" type="range" min="5" max="40" step="1" value="20">
+  <div class="muted">Отправка кадров</div>
+  <select id="wmode"><option value="resp">с подтверждением (без очереди, без запаздывания)</option><option value="fast">без подтверждения (быстрее, может копиться очередь)</option></select>
+  <button class="sec" id="testFlash">Тест: вспышки яркость / темнота</button>
+  <button class="sec" id="testHalf">Тест: половины ленты (красная / синяя)</button>
   <button class="sec" id="testZones">Тест по пикселям: бегущая точка</button>
   <button class="sec" id="testCol">Тест цветов (красный/зелёный/синий)</button>
   <button class="sec" id="testDir">Тест направления: лента 1 красная, лента 2 синяя</button>
