@@ -69,7 +69,7 @@ details{margin-top:10px}summary{color:var(--grey);padding:8px 0}
   <div class="muted">Режим вывода на ленты</div>
   <select id="outmode"><option value="solid">Вся лента одним цветом (надёжно)</option><option value="zones">По пикселям (кольцо, как в видео)</option></select>
   <div class="muted">Размер пакета Bluetooth</div>
-  <select id="chunk"><option value="20">20 байт (надёжно)</option><option value="100">100 байт</option><option value="0">целиком</option></select>
+  <select id="chunk2"><option value="0">целиком (обычно так)</option><option value="20">по 20 байт</option><option value="100">по 100 байт</option></select>
   <div class="muted">Точек на ленту (пусто = узнать у контроллера)</div>
   <input id="pts" type="text" placeholder="авто" inputmode="numeric">
   <button class="sec" id="testZones">Тест по пикселям: бегущая точка</button>
@@ -591,10 +591,14 @@ async function attach(i){
     $('#c'+i).textContent=`Лента ${i+1}: ${o.dev.name||'подключена'}`;
     $('#bleInfo').textContent=o.chr?`Подключено. Пишу в ${o.chr.uuid.slice(0,8)}. Нажмите «Тест цветов» в настройках.`:'Подключено, но подходящей для записи характеристики нет — скопируйте журнал и пришлите.';
     log(o.chr?`Лента ${i+1}: пишу в ${o.chr.uuid}`:`Лента ${i+1}: нет записываемой характеристики`);
-    if(o.chr){setTimeout(async()=>{try{await writeAll(o,[a3Query()]);}catch(e){}},800);}
+    if(o.chr){setTimeout(async()=>{try{await writeAll(o,[btInit()]);await new Promise(r=>setTimeout(r,400));await writeAll(o,[a3Query()]);}catch(e){log('  ошибка запроса:',e.message);}},600);}
     o.rx=[];
-    // ответы контроллера (ff02) в журнал: помогает определить протокол
-    try{for(const sv of await srv.getPrimaryServices())for(const ch of await sv.getCharacteristics())if(ch.properties.notify&&ch.uuid.startsWith('0000ff02')){await ch.startNotifications();ch.addEventListener('characteristicvaluechanged',e=>{const bytes=Array.from(new Uint8Array(e.target.value.buffer));log(`  ответ ленты ${i+1}:`,bytes.map(x=>x.toString(16).padStart(2,'0')).join(' '));o.rx.push(...bytes);parseCfg(i);});}}catch(e){log('  уведомления не включились:',e.message);}
+    // ответы контроллера (ff02): включаем всегда, без них часть контроллеров молчит
+    try{const nch=await (await srv.getPrimaryService(0xffff)).getCharacteristic(0xff02);
+      await nch.startNotifications();
+      nch.addEventListener('characteristicvaluechanged',e=>{const bytes=Array.from(new Uint8Array(e.target.value.buffer));log(`  ответ ленты ${i+1}:`,bytes.map(x=>x.toString(16).padStart(2,'0')).join(' '));o.rx.push(...bytes);parseCfg(i);});
+      log(`  лента ${i+1}: уведомления включены`);
+    }catch(e){log(`  лента ${i+1}: уведомления не включились:`,e.message);}
   }catch(e){log(`Лента ${i+1}:`,e.message);}
 }
 $('#c0').onclick=()=>connectBle(0);$('#c1').onclick=()=>connectBle(1);
@@ -610,6 +614,10 @@ const cls=(a)=>Uint8Array.from([...a,sumb(a)]);
 /* Zengge LEDnetWF A3 (адресуемые SPI-ленты): формат из открытой библиотеки flux_led */
 const withSum=a=>[...a,sumb(a)];
 function outer(inner){const m=[0xb0,0xb1,0xb2,0xb3,0,1,1,(seq=(seq+1)%255,seq-1<0?254:seq-1),(inner.length>>8)&255,inner.length&255,...inner];m.push(sumb(m));return Uint8Array.from(m);}
+/* транспорт BLE у LEDnetWF: 00 seq 80 00 00 len len+1 type payload (type 0x0a — запрос, 0x0b — команда) */
+const tr=(type,P)=>Uint8Array.from([0,(seq=(seq+1)%255),0x80,0,0,P.length,P.length+1,type,...P]);
+const btInit=()=>tr(0x0a,[0x81,0x8a,0x8b,0x96]);
+const btPower=()=>tr(0x0b,[0x71,0x23,0x0f,0xa3]);
 const a3Power=()=>outer(withSum([0x71,0x23,0x0f]));
 const a3Color=(r,g,b)=>outer(withSum([0x41,1,r,g,b,0,0,0,0x60,0xff,0,0]));
 const a3Query=()=>outer(withSum([0x63,0x12,0x21,0x0f]));
@@ -623,6 +631,11 @@ function a3Zones(list,points){ // list: [[r,g,b],...] -> points цветов п�
 const classicPow=[0x71,0x23,0x0f];
 // варианты команд для контроллеров LEDnetWF (Zengge): какой сработает, подбираем кнопкой
 const CAND=[
+ {id:'bt3b',label:'LEDnetWF BLE: 3B HSV',pow:()=>[btPower()],col:(r,g,b)=>{const[h,s,v]=hsv(r,g,b);return[tr(0x0b,[0x3b,0xa1,Math.round(h/2),s,v,0,0,0,0,0,0,0,0])];}},
+ {id:'bt41',label:'LEDnetWF BLE: 41 (адресуемая лента)',pow:()=>[btPower()],col:(r,g,b)=>[tr(0x0b,withSum([0x41,1,r,g,b,0,0,0,0x60,0xff,0,0]))]},
+ {id:'bt3bc',label:'LEDnetWF BLE: 3B HSV + сумма',pow:()=>[btPower()],col:(r,g,b)=>{const[h,s,v]=hsv(r,g,b);return[tr(0x0b,withSum([0x3b,0xa1,Math.round(h/2),s,v,0,0,0,0,0,0,0]))];}},
+ {id:'bt3bh',label:'LEDnetWF BLE: 3B HSV (оттенок 0–255)',pow:()=>[btPower()],col:(r,g,b)=>{const[h,s,v]=hsv(r,g,b);return[tr(0x0b,[0x3b,0xa1,Math.round(h/360*255),s,v,0,0,0,0,0,0,0,0])];}},
+ {id:'bt31',label:'LEDnetWF BLE: 31 RGB',pow:()=>[btPower()],col:(r,g,b)=>[tr(0x0b,withSum([0x31,r,g,b,0,0,0xf0,0x0f]))]},
  {id:'a3',label:'LEDnetWF A3 (протокол Zengge)',pow:()=>[a3Power()],col:(r,g,b)=>[a3Color(r,g,b)]},
  {id:'wf3b',label:'LEDnetWF 0x3B (HSV)',pow:()=>[wrap([0x0b,...classicPow,sumb(classicPow)])],col:(r,g,b)=>{const[h,s,v]=hsv(r,g,b);const P=[0x0b,0x3b,0xa1,Math.round(h/2),s,v,0,0,0,0,0,0];P.push(sumb(P));return[wrap(P)];}},
  {id:'wf31',label:'LEDnetWF обёртка + 0x31',pow:()=>[wrap([0x0b,...classicPow,sumb(classicPow)])],col:(r,g,b)=>{const c=[0x31,r,g,b,0,0xf0,0x0f];return[wrap([0x0b,...c,sumb(c)])];}},
@@ -636,11 +649,11 @@ function curCand(){
   const p=$('#proto').value;
   if(p==='raw'){return{pow:()=>[],col:(r,g,b)=>{const t=$('#rawTpl').value.replace(/\s/g,'').toLowerCase(),h=n=>n.toString(16).padStart(2,'0');
     const a=t.replace(/rr/g,h(r)).replace(/gg/g,h(g)).replace(/bb/g,h(b)).match(/../g)||[];return[Uint8Array.from(a.map(x=>parseInt(x,16)||0))];}};}
-  return CAND.find(c=>c.id===(p==='auto'?'a3':p))||CAND[0];
+  return CAND.find(c=>c.id===(p==='auto'?'bt3b':p))||CAND[0];
 }
 $('#proto').innerHTML='<option value="auto">Авто</option>'+CAND.map(c=>`<option value="${c.id}">${c.label}</option>`).join('')+'<option value="raw">Свой шаблон (hex)</option>';
 async function writeAll(o,pk){
-  const ch=+$('#chunk').value;
+  const ch=+$('#chunk2').value;
   for(const d0 of pk){
     const parts=[];if(ch>0&&d0.length>ch){for(let k=0;k<d0.length;k+=ch)parts.push(d0.subarray(k,k+ch));}else parts.push(d0);
     for(const d of parts){
@@ -700,7 +713,7 @@ $('#testDir').onclick=()=>runTest([[[255,0,0],[0,0,255]],[[0,0,0],[0,0,0]]]);
 $('#copyLog').onclick=async()=>{try{await navigator.clipboard.writeText(logEl.textContent);log('Журнал скопирован.');}catch(e){log('Не удалось скопировать: выделите текст журнала вручную.');}};
 
 /* ---------- настройки: сохранение ---------- */
-const SET=['lead','bri','swap','rev','off','proto','rawTpl','outmode','chunk','pts'];
+const SET=['lead','bri','swap','rev','off','proto','rawTpl','outmode','chunk2','pts'];
 try{const s=JSON.parse(localStorage.tfset||'{}');SET.forEach(k=>{if(s[k]!==undefined)$('#'+k).value=s[k];});}catch(e){}
 function syncLabels(){$('#leadV').textContent=$('#lead').value;$('#briV').textContent=$('#bri').value;$('#offV').textContent=$('#off').value;}
 SET.forEach(k=>$('#'+k).addEventListener('input',()=>{syncLabels();try{localStorage.tfset=JSON.stringify(Object.fromEntries(SET.map(k=>[k,$('#'+k).value])));}catch(e){}}));
@@ -755,7 +768,7 @@ function frame(){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Версия 5. Трек и сценарий уже внутри приложения.');
+log('Версия 6. Трек и сценарий уже внутри приложения.');
 
 </script>
 </body>
