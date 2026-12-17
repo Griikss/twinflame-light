@@ -215,7 +215,11 @@ async function connectBle(i){
     const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES});
     log(`Лента ${i+1}: ${dev.name||'без имени'} (${dev.id.slice(0,8)})`);
     outs[i].dev=dev;
-    dev.addEventListener('gattserverdisconnected',()=>{log(`Лента ${i+1}: связь потеряна, переподключаю…`);outs[i].chr=null;setTimeout(()=>attach(i),1500);});
+    outs[i].want=true;
+    dev.addEventListener('gattserverdisconnected',()=>{outs[i].chr=null;
+      if(!outs[i].want){log(`Лента ${i+1}: отключена.`);return;}
+      if(document.visibilityState!=='visible'){log(`Лента ${i+1}: связь потеряна; вкладка в фоне — не переподключаю.`);return;}
+      log(`Лента ${i+1}: связь потеряна, переподключаю…`);setTimeout(()=>{if(outs[i].want&&document.visibilityState==='visible')attach(i);},1500);});
     await attach(i);
   }catch(e){log(`Лента ${i+1}:`,e.message);}
 }
@@ -247,6 +251,10 @@ async function attach(i){
   }catch(e){log(`Лента ${i+1}:`,e.message);}
 }
 $('#c0').onclick=()=>connectBle(0);$('#c1').onclick=()=>connectBle(1);
+function releaseAll(why){outs.forEach((o,i)=>{o.want=false;o.chr=null;try{if(o.dev&&o.dev.gatt.connected){o.dev.gatt.disconnect();if(why)log(`Лента ${i+1}: отпустил (${why}).`);}}catch(e){}});}
+$('#bleOff').onclick=()=>{releaseAll('кнопка');$('#c0').textContent='Лента 1';$('#c1').textContent='Лента 2';};
+// закрыли вкладку или ушли со страницы — сразу отпускаем контроллеры, чтобы их видели другие
+addEventListener('pagehide',()=>releaseAll());
 let seq=0;
 /* ответ контроллера: {"code":0,"payload":"81A3..."}; в 81-кадре байты 11-12 = число точек */
 function parseState(i,bytes){
@@ -489,4 +497,4 @@ function frame(){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Версия 11. Трек и сценарий уже внутри приложения.');
+log('Версия 12. Трек и сценарий уже внутри приложения.');
