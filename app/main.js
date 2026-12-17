@@ -251,7 +251,7 @@ let seq=0;
 /* ответ контроллера: {"code":0,"payload":"81A3..."}; в 81-кадре байты 11-12 = число точек */
 function parseState(i,bytes){
   try{const txt=String.fromCharCode(...bytes.slice(8));const m=txt.match(/"payload":"([0-9A-Fa-f]+)"/);if(!m)return;
-    const b=m[1].match(/../g).map(x=>parseInt(x,16));
+    let b=m[1].match(/../g).map(x=>parseInt(x,16));if(b[0]===0&&b[1]===0x63)b=b.slice(1);
     if(b[0]===0x63&&b.length>=9){const o=outs[i];o.cfg=b;o.cfgPts=(b[1]<<8)+b[2];o.cfgSeg=(b[3]<<8)+b[4];
       log(`  лента ${i+1}: настройки ленты — точек ${o.cfgPts}, сегментов ${o.cfgSeg}, всего светодиодов ${o.cfgPts*o.cfgSeg}, микросхема №${b[5]}, порядок цветов №${b[6]}`);
       if(o.cfgSeg>1)log(`  ВНИМАНИЕ: картинка из ${o.cfgPts} точек повторяется ${o.cfgSeg} раз по ленте. Нажмите «Настроить ленты: каждая точка отдельно».`);}
@@ -311,7 +311,9 @@ function curCand(){
   return CAND.find(c=>c.id===(p==='auto'?'bt3b':p))||CAND[0];
 }
 $('#proto').innerHTML='<option value="auto">Авто</option>'+CAND.map(c=>`<option value="${c.id}">${c.label}</option>`).join('')+'<option value="raw">Свой шаблон (hex)</option>';
-async function writeAll(o,pk,resp){
+/* все записи в одну ленту идут строго по очереди: иначе «GATT operation already in progress» */
+function writeAll(o,pk,resp){const run=()=>writeRaw(o,pk,resp);const p=(o.q||Promise.resolve()).then(run,run);o.q=p.catch(()=>{});return p;}
+async function writeRaw(o,pk,resp){
   for(let k=0;k<pk.length;k++){const d=pk[k];
     // длинный кадр: части без подтверждения, последнюю — с подтверждением (так не копится очередь)
     try{if(resp&&k===pk.length-1&&o.chr.properties.write)await o.chr.writeValueWithResponse(d);else if(o.chr.properties.writeWithoutResponse)await o.chr.writeValueWithoutResponse(d);else await o.chr.writeValue(d);}catch(e){o.last='';throw e;}
@@ -374,9 +376,11 @@ async function pixTest(frames,ms){pixHold=true;try{for(const fr of frames){for(l
 $('#testFlash').onclick=async()=>{log('Тест вспышек: 8 раз полная яркость / полная темнота.');const A=[255,140,0],K=[0,0,0];const fr=[];for(let k=0;k<16;k++)fr.push((i,P)=>new Array(P).fill(k%2?K:A));await pixTest(fr,300);log('Тест вспышек закончен. Были чёткие вспышки до полной темноты?');};
 $('#testHalf').onclick=async()=>{log('Тест половин: на каждой ленте первая половина красная, вторая синяя, 1-я точка белая.');await pixTest([(i,P)=>Array.from({length:P},(_,k)=>k===0?[255,255,255]:k<P/2?[255,0,0]:[0,0,255])],4000);log('Сколько раз чередуются красный и синий по одной ленте? Одна красная и одна синяя часть, или много?');};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let diagRun=false;
 $('#diag').onclick=async()=>{
+  if(diagRun){log('Диагностика уже идёт, дождитесь конца.');return;}
   const act=outs.filter(o=>o.chr);if(!act.length){log('Сначала подключите ленты.');return;}
-  pixHold=true;
+  diagRun=true;pixHold=true;
   try{
     log('=== ДИАГНОСТИКА ===');
     for(const o of act){o.cfg=null;await writeAll(o,[btCfgQuery()]);await sleep(500);await writeAll(o,[btInit()]);await sleep(500);}
@@ -392,7 +396,7 @@ $('#diag').onclick=async()=>{
     log('Сейчас: бегущая комета по каждой ленте (5 с).');
     for(let k=0;k<50;k++){for(let i=0;i<2;i++){const o=outs[i];if(!o.chr)continue;const P=pointsFor(i),h=Math.round(k/50*P*2)%P,list=[];for(let q=0;q<P;q++){const d=(h-q+P)%P;list.push(d<P/8?[255,Math.round(60*(1-d/(P/8))),0].map(x=>Math.round(x*(1-d/(P/8)))):[0,0,0]);}try{await writeAll(o,frame59(list),true);}catch(e){}}await sleep(100);}
     log('=== ДИАГНОСТИКА ЗАКОНЧЕНА. Скопируйте журнал и напишите: было ли плавное нарастание красного, какие цвета понравились, была ли видна одна комета. ===');
-  }finally{pixHold=false;outs.forEach(o=>o.last='');}
+  }finally{pixHold=false;diagRun=false;outs.forEach(o=>o.last='');}
 };
 $('#fixCfg').onclick=async()=>{
   for(let i=0;i<2;i++){const o=outs[i];if(!o.chr)continue;
@@ -485,4 +489,4 @@ function frame(){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Версия 10. Трек и сценарий уже внутри приложения.');
+log('Версия 11. Трек и сценарий уже внутри приложения.');

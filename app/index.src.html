@@ -42,7 +42,6 @@ details{margin-top:10px}summary{color:var(--grey);padding:8px 0}
   <button class="sec" id="fixCfg">Настроить ленты: каждая точка отдельно</button>
   <div class="muted">Точек на ленту для настройки (пусто = все светодиоды ленты)</div>
   <input id="fixPts" type="text" placeholder="все" inputmode="numeric">
-  <button class="sec" id="probe">Подобрать команду для лент</button><button id="probeOk" style="display:none">ЗАГОРЕЛОСЬ</button><div id="probeInfo" class="muted"></div>
   <div id="bleInfo" class="muted">Приложение ZENGGE должно быть полностью закрыто. Без лент шоу всё равно покажется на экране.</div>
 </div>
 
@@ -82,6 +81,7 @@ details{margin-top:10px}summary{color:var(--grey);padding:8px 0}
   <select id="ledpal"><option value="deep">глубокие (для светодиодов: красный и жёлтый без «соломы»)</option><option value="vivid">как в превью</option></select>
   <div class="muted">Отправка кадров</div>
   <select id="wmode"><option value="resp">с подтверждением (без очереди, без запаздывания)</option><option value="fast">без подтверждения (быстрее, может копиться очередь)</option></select>
+  <button class="sec" id="probe">Подобрать команду для лент (уже найдена, нажимать не нужно)</button><button id="probeOk" style="display:none">ЗАГОРЕЛОСЬ</button><div id="probeInfo" class="muted"></div>
   <button class="sec" id="testFlash">Тест: вспышки яркость / темнота</button>
   <button class="sec" id="testHalf">Тест: половины ленты (красная / синяя)</button>
   <button class="sec" id="testZones">Тест по пикселям: бегущая точка</button>
