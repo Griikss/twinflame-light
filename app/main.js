@@ -19,9 +19,7 @@ const TR=(()=>{
 })();
 let ctx=null;
 function getCtx(){
-  if(!ctx){try{ctx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:SR});}catch(e){ctx=new (window.AudioContext||window.webkitAudioContext)();}
-    if(ctx.sampleRate!==SR)log('Частота аудио',ctx.sampleRate,'(ожидалась',SR+'): допустимо');
-    setupBands(ctx.sampleRate);}
+  if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();log('Аудио: частота микрофона/устройства',ctx.sampleRate,'Гц (пересчитываю в',SR+')');}
   return ctx;
 }
 
@@ -69,7 +67,7 @@ function onLive(frame,now){
   // уровень сигнала
   let s2=0;for(let i=0;i<frame.length;i+=8)s2+=frame[i]*frame[i];
   const rms=Math.sqrt(s2/(frame.length/8)),db=20*Math.log10(rms+1e-9);
-  S.level=db;S.frames++;
+  S.level=db;S.frames++;S.peak=Math.max(S.peak||0,...[0,64,128,192,256,320].map(k=>Math.abs(frame[frame.length-1-k])));
   if(db<-55)S.quiet++;else S.quiet=0;
   const v=new Float32Array(NB);feat(frame,0,v,0);
   v.tot=db;
@@ -98,7 +96,9 @@ function onLive(frame,now){
       info+=` · ${W*HOPS}с ${r.score.toFixed(2)}/${r.second.toFixed(2)}`;
       if(r.score>=.35&&r.score-r.second>=.07){found={off:tEnd(r.p,W)-now/1000,score:r.score,how:'в середине'};break;}
     }
-    $('#conf').textContent='Похожесть на трек: '+info;
+    const warn=S.quiet>40?' · ТИХО: поднесите ближе или добавьте громкость':(S.peak>0.98?' · СЛИШКОМ ГРОМКО: отодвиньте телефон':'');S.peak=0;
+    $('#conf').textContent=`Слышу ${db.toFixed(0)} дБ · Похожесть на трек: `+info+warn;
+    if(S.frames%100===0)log(`слышу ${db.toFixed(0)} дБ, кадров ${S.frames}, ${info||'ещё мало звука'}`);
     if(found){
       const need=found.how==='с начала'?1:2;
       if(S.cand!==null&&Math.abs(S.cand-found.off)<.4&&(S.candN=(S.candN||0)+1)>=need){
@@ -137,17 +137,18 @@ $('#arm').onclick=async()=>{
     stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}});
   }catch(e){log('Нет доступа к микрофону:',e.message,'— разрешите микрофон для этой страницы в Chrome.');return;}
   try{const st=stream.getAudioTracks()[0].getSettings();log('Микрофон:',stream.getAudioTracks()[0].label||'?','· эхоподавление',st.echoCancellation,'· шумодав',st.noiseSuppression,'· АРУ',st.autoGainControl);}catch(e){}
-  const hop=Math.round(c.sampleRate*HOPS);
-  const code=`class P extends AudioWorkletProcessor{constructor(o){super();this.n=${N};this.hop=o.processorOptions.hop;this.r=new Float32Array(this.n);this.w=0;this.c=0;}
-process(ins){const ch=ins[0]&&ins[0][0];if(!ch)return true;for(let i=0;i<ch.length;i++){this.r[this.w]=ch[i];this.w=(this.w+1)%this.n;
-if(++this.c>=this.hop){this.c=0;const o=new Float32Array(this.n);for(let k=0;k<this.n;k++)o[k]=this.r[(this.w+k)%this.n];this.port.postMessage(o,[o.buffer]);}}return true;}}
+  const code=`class P extends AudioWorkletProcessor{constructor(o){super();const q=o.processorOptions;this.r=q.ratio;this.n=q.n;this.hop=q.hop;this.b=new Float32Array(this.n);this.w=0;this.c=0;this.pos=0;this.x0=0;}
+emit(y){this.b[this.w]=y;this.w=(this.w+1)%this.n;if(++this.c>=this.hop){this.c=0;const o=new Float32Array(this.n);for(let k=0;k<this.n;k++)o[k]=this.b[(this.w+k)%this.n];this.port.postMessage(o,[o.buffer]);}}
+process(ins){const ch=ins[0]&&ins[0][0];if(!ch)return true;for(let i=0;i<ch.length;i++){const x1=(this.x0+ch[i])*.5;
+while(this.pos<1){this.emit(this.x0+(x1-this.x0)*this.pos);this.pos+=this.r;}this.pos-=1;this.x0=x1;}return true;}}
 registerProcessor('cap',P);`;
   await c.audioWorklet.addModule('data:text/javascript;base64,'+btoa(code));
-  node=new AudioWorkletNode(c,'cap',{processorOptions:{hop}});
+  node=new AudioWorkletNode(c,'cap',{processorOptions:{ratio:c.sampleRate/SR,n:N,hop:Math.round(SR*HOPS)}});
   node.port.onmessage=e=>onLive(e.data,performance.now());
   const src=c.createMediaStreamSource(stream);src.connect(node);
   const mute=c.createGain();mute.gain.value=0;node.connect(mute).connect(c.destination);
-  Object.assign(S,{armed:true,locked:false,cand:null,frames:0,demo:false,quiet:0});hist=[];
+  Object.assign(S,{armed:true,locked:false,cand:null,frames:0,demo:false,quiet:0,peak:0});hist=[];
+  setTimeout(()=>{if(S.armed&&!S.demo&&S.frames===0){log('За 3 секунды от микрофона не пришло ни одного кадра звука. Закройте другие приложения, использующие микрофон (запись, звонок), и нажмите СТОП/СЛУШАТЬ снова.');$('#conf').textContent='Микрофон не отдаёт звук.';}},3000);
   $('#arm').textContent='СТОП';setStatus('Слушаю… жду вашу музыку',false);
   try{wake=await navigator.wakeLock.request('screen');}catch(e){}
   document.addEventListener('visibilitychange',async()=>{if(S.armed&&document.visibilityState==='visible'){try{wake=await navigator.wakeLock.request('screen');}catch(e){}}});
@@ -266,7 +267,6 @@ function frame(){
   g.fillStyle='#8A8A8F';g.font='15px sans-serif';g.textAlign='center';
   g.fillText(sec?sec.name:(S.armed?'ждём музыку':''),230,225);g.fillText(label,230,248);
   $('#meterBar').style.width=S.armed&&!S.demo?clamp((S.level+70)/55)*100+'%':'0';
-  if(S.armed&&!S.demo&&!S.locked&&S.quiet>60&&S.frames%200===0)$('#conf').textContent='Микрофон почти ничего не слышит. Поднесите телефон ближе к колонке или добавьте громкость.';
   // ленты
   let zc=force||ringToStrips(rgb);
   zc=zc.map(c=>c.map(x=>Math.round(clamp(x*bri,0,255))));
@@ -275,4 +275,4 @@ function frame(){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Готово. Трек и сценарий уже внутри приложения.');
+log('Версия 2. Трек и сценарий уже внутри приложения.');
