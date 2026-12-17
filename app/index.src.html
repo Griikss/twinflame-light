@@ -66,6 +66,13 @@ details{margin-top:10px}summary{color:var(--grey);padding:8px 0}
   <div class="muted">Протокол ленты</div>
   <select id="proto"><option value="auto">Авто (по найденным характеристикам)</option><option value="elk">ELK-BLEDOM (7E 07 05 03 RR GG BB 10 EF)</option><option value="triones">Triones/Magic (56 RR GG BB 00 F0 AA)</option><option value="raw">Свой шаблон (hex)</option></select>
   <input id="rawTpl" type="text" placeholder="например 7e070503RRGGBB10ef">
+  <div class="muted">Режим вывода на ленты</div>
+  <select id="outmode"><option value="solid">Вся лента одним цветом (надёжно)</option><option value="zones">По пикселям (кольцо, как в видео)</option></select>
+  <div class="muted">Размер пакета Bluetooth</div>
+  <select id="chunk"><option value="20">20 байт (надёжно)</option><option value="100">100 байт</option><option value="0">целиком</option></select>
+  <div class="muted">Точек на ленту (пусто = узнать у контроллера)</div>
+  <input id="pts" type="text" placeholder="авто" inputmode="numeric">
+  <button class="sec" id="testZones">Тест по пикселям: бегущая точка</button>
   <button class="sec" id="testCol">Тест цветов (красный/зелёный/синий)</button>
   <button class="sec" id="testDir">Тест направления: лента 1 красная, лента 2 синяя</button>
 </div></details>

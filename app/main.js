@@ -236,21 +236,39 @@ async function attach(i){
     $('#c'+i).textContent=`Лента ${i+1}: ${o.dev.name||'подключена'}`;
     $('#bleInfo').textContent=o.chr?`Подключено. Пишу в ${o.chr.uuid.slice(0,8)}. Нажмите «Тест цветов» в настройках.`:'Подключено, но подходящей для записи характеристики нет — скопируйте журнал и пришлите.';
     log(o.chr?`Лента ${i+1}: пишу в ${o.chr.uuid}`:`Лента ${i+1}: нет записываемой характеристики`);
+    if(o.chr){setTimeout(async()=>{try{await writeAll(o,[a3Query()]);}catch(e){}},800);}
+    o.rx=[];
     // ответы контроллера (ff02) в журнал: помогает определить протокол
-    try{for(const sv of await srv.getPrimaryServices())for(const ch of await sv.getCharacteristics())if(ch.properties.notify&&ch.uuid.startsWith('0000ff02')){await ch.startNotifications();ch.addEventListener('characteristicvaluechanged',e=>{const a=Array.from(new Uint8Array(e.target.value.buffer)).map(x=>x.toString(16).padStart(2,'0')).join(' ');log(`  ответ ленты ${i+1}:`,a);});}}catch(e){log('  уведомления не включились:',e.message);}
+    try{for(const sv of await srv.getPrimaryServices())for(const ch of await sv.getCharacteristics())if(ch.properties.notify&&ch.uuid.startsWith('0000ff02')){await ch.startNotifications();ch.addEventListener('characteristicvaluechanged',e=>{const bytes=Array.from(new Uint8Array(e.target.value.buffer));log(`  ответ ленты ${i+1}:`,bytes.map(x=>x.toString(16).padStart(2,'0')).join(' '));o.rx.push(...bytes);parseCfg(i);});}}catch(e){log('  уведомления не включились:',e.message);}
   }catch(e){log(`Лента ${i+1}:`,e.message);}
 }
 $('#c0').onclick=()=>connectBle(0);$('#c1').onclick=()=>connectBle(1);
 let seq=0;
+function parseCfg(i){const o=outs[i],b=o.rx;if(b.length>400)b.splice(0,b.length-400);
+  for(let k=10;k+5<b.length;k++){if(b[k]===0&&b[k+1]===0x63&&b[0]!==undefined){const px=(b[k+2]<<8)+b[k+3];if(px>0&&px<=2048){o.pixels=px;o.segs=b[k+5];log(`  лента ${i+1}: пикселей в сегменте ${px}, сегментов ${b[k+5]}`);b.length=0;return;}}}}
 const sumb=a=>a.reduce((x,y)=>x+y,0)&255;
 const wrap=P=>{const l=P.length;return Uint8Array.of(0,(seq=(seq+1)&255),0x80,0,0,l,l+1,...P);};
 function hsv(r,g,b){r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;let h=0;
   if(d){h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;h*=60;if(h<0)h+=360;}
   return[Math.round(h),Math.round(mx?d/mx*100:0),Math.round(mx*100)];}
 const cls=(a)=>Uint8Array.from([...a,sumb(a)]);
+/* Zengge LEDnetWF A3 (адресуемые SPI-ленты): формат из открытой библиотеки flux_led */
+const withSum=a=>[...a,sumb(a)];
+function outer(inner){const m=[0xb0,0xb1,0xb2,0xb3,0,1,1,(seq=(seq+1)%255,seq-1<0?254:seq-1),(inner.length>>8)&255,inner.length&255,...inner];m.push(sumb(m));return Uint8Array.from(m);}
+const a3Power=()=>outer(withSum([0x71,0x23,0x0f]));
+const a3Color=(r,g,b)=>outer(withSum([0x41,1,r,g,b,0,0,0,0x60,0xff,0,0]));
+const a3Query=()=>outer(withSum([0x63,0x12,0x21,0x0f]));
+function a3Zones(list,points){ // list: [[r,g,b],...] -> points цветов по ленте
+  const body=[0x59,((9+points*3)>>8)&255,(9+points*3)&255];
+  const size=Math.max(1,Math.floor(points/list.length));let rem=points,last=list[0];
+  for(const c of list){for(let k=0;k<size&&rem>0;k++){body.push(c[0],c[1],c[2]);rem--;}last=c;}
+  while(rem>0){body.push(last[0],last[1],last[2]);rem--;}
+  body.push(0,0x1e,1,0x64,0);return outer(withSum(body));
+}
 const classicPow=[0x71,0x23,0x0f];
 // варианты команд для контроллеров LEDnetWF (Zengge): какой сработает, подбираем кнопкой
 const CAND=[
+ {id:'a3',label:'LEDnetWF A3 (протокол Zengge)',pow:()=>[a3Power()],col:(r,g,b)=>[a3Color(r,g,b)]},
  {id:'wf3b',label:'LEDnetWF 0x3B (HSV)',pow:()=>[wrap([0x0b,...classicPow,sumb(classicPow)])],col:(r,g,b)=>{const[h,s,v]=hsv(r,g,b);const P=[0x0b,0x3b,0xa1,Math.round(h/2),s,v,0,0,0,0,0,0];P.push(sumb(P));return[wrap(P)];}},
  {id:'wf31',label:'LEDnetWF обёртка + 0x31',pow:()=>[wrap([0x0b,...classicPow,sumb(classicPow)])],col:(r,g,b)=>{const c=[0x31,r,g,b,0,0xf0,0x0f];return[wrap([0x0b,...c,sumb(c)])];}},
  {id:'wf31b',label:'LEDnetWF обёртка без 0x0B',pow:()=>[wrap([...classicPow,sumb(classicPow)])],col:(r,g,b)=>{const c=[0x31,r,g,b,0,0xf0,0x0f];return[wrap([...c,sumb(c)])];}},
@@ -263,12 +281,16 @@ function curCand(){
   const p=$('#proto').value;
   if(p==='raw'){return{pow:()=>[],col:(r,g,b)=>{const t=$('#rawTpl').value.replace(/\s/g,'').toLowerCase(),h=n=>n.toString(16).padStart(2,'0');
     const a=t.replace(/rr/g,h(r)).replace(/gg/g,h(g)).replace(/bb/g,h(b)).match(/../g)||[];return[Uint8Array.from(a.map(x=>parseInt(x,16)||0))];}};}
-  return CAND.find(c=>c.id===(p==='auto'?'wf3b':p))||CAND[0];
+  return CAND.find(c=>c.id===(p==='auto'?'a3':p))||CAND[0];
 }
 $('#proto').innerHTML='<option value="auto">Авто</option>'+CAND.map(c=>`<option value="${c.id}">${c.label}</option>`).join('')+'<option value="raw">Свой шаблон (hex)</option>';
 async function writeAll(o,pk){
-  for(const d of pk){
-    try{if(o.chr.properties.writeWithoutResponse)await o.chr.writeValueWithoutResponse(d);else await o.chr.writeValue(d);}catch(e){o.last='';throw e;}
+  const ch=+$('#chunk').value;
+  for(const d0 of pk){
+    const parts=[];if(ch>0&&d0.length>ch){for(let k=0;k<d0.length;k+=ch)parts.push(d0.subarray(k,k+ch));}else parts.push(d0);
+    for(const d of parts){
+      try{if(o.chr.properties.writeWithoutResponse)await o.chr.writeValueWithoutResponse(d);else await o.chr.writeValue(d);}catch(e){o.last='';throw e;}
+    }
   }
 }
 function sendBle(i,rgb){
@@ -298,17 +320,32 @@ $('#probe').onclick=async()=>{
 };
 $('#probeOk').onclick=()=>{if(!probe)return;probe.hit=true;probe.stop=true;const id=probe.cur.id;$('#proto').value=id;$('#proto').dispatchEvent(new Event('input'));
   $('#probeInfo').textContent='Запомнил: '+probe.cur.label+'. Теперь нажмите «Тест цветов».';log('Сработал вариант:',probe.cur.id,probe.cur.label);};
+function pointsFor(i){const v=+$('#pts').value;return v>0?v:(outs[i].pixels||30);}
+function sendZones(i,list){
+  const o=outs[i];if(!o.chr||o.busy)return;
+  const key=list.map(c=>c.join()).join('|');if(key===o.last)return;o.last=key;o.busy=true;
+  writeAll(o,[a3Zones(list,pointsFor(i))]).catch(()=>{}).finally(()=>o.busy=false);
+}
 let force=null; // тестовые цвета
 async function runTest(seq){
   for(const c of seq){force=c;await new Promise(r=>setTimeout(r,1200));}
   force=null;
 }
 $('#testCol').onclick=()=>runTest([[[255,0,0],[255,0,0]],[[0,255,0],[0,255,0]],[[0,0,255],[0,0,255]],[[0,0,0],[0,0,0]]]);
+$('#testZones').onclick=async()=>{
+  const sw=[];for(let i=0;i<2;i++)sw.push(i);
+  for(let rep=0;rep<12;rep++){
+    for(const i of sw){const P=pointsFor(i),list=[];for(let k=0;k<P;k++){const on=Math.abs(k-((rep*P/12)|0))<Math.max(2,P/12);list.push(on?[255,40,0]:[0,0,40]);}
+      const o=outs[i];if(o.chr){o.last='';try{await writeAll(o,[a3Zones(list,P)]);}catch(e){log('ошибка записи зон:',e.message);}}}
+    await new Promise(r=>setTimeout(r,500));
+  }
+  log('Тест по пикселям закончен. Бегала красная точка по синему фону? Если нет, напишите, что видели.');
+};
 $('#testDir').onclick=()=>runTest([[[255,0,0],[0,0,255]],[[0,0,0],[0,0,0]]]);
 $('#copyLog').onclick=async()=>{try{await navigator.clipboard.writeText(logEl.textContent);log('Журнал скопирован.');}catch(e){log('Не удалось скопировать: выделите текст журнала вручную.');}};
 
 /* ---------- настройки: сохранение ---------- */
-const SET=['lead','bri','swap','rev','off','proto','rawTpl'];
+const SET=['lead','bri','swap','rev','off','proto','rawTpl','outmode','chunk','pts'];
 try{const s=JSON.parse(localStorage.tfset||'{}');SET.forEach(k=>{if(s[k]!==undefined)$('#'+k).value=s[k];});}catch(e){}
 function syncLabels(){$('#leadV').textContent=$('#lead').value;$('#briV').textContent=$('#bri').value;$('#offV').textContent=$('#off').value;}
 SET.forEach(k=>$('#'+k).addEventListener('input',()=>{syncLabels();try{localStorage.tfset=JSON.stringify(Object.fromEntries(SET.map(k=>[k,$('#'+k).value])));}catch(e){}}));
@@ -324,6 +361,16 @@ function ringToStrips(rgb){
     for(let k=0;k<3;k++)sums[z][k]+=rgb[i*3+k];
   }
   return sums.map(s=>s.map(v=>v/(L/2)));
+}
+function ringToZones(rgb,bri){
+  const rev=$('#rev').value==='1',sh=Math.round($('#off').value/360*L),sw=$('#swap').value==='1';
+  const half=L/2,zs=[[],[]];
+  for(let i=0;i<L;i++){
+    let j=rev?L-1-i:i;j=(j+sh)%L;
+    let z=j<half?0:1;if(sw)z=1-z;
+    zs[z][j%half]=[Math.round(clamp(rgb[i*3]*bri,0,255)),Math.round(clamp(rgb[i*3+1]*bri,0,255)),Math.round(clamp(rgb[i*3+2]*bri,0,255))];
+  }
+  return zs;
 }
 /* ---------- главный цикл ---------- */
 const cv=$('#prev'),g=cv.getContext('2d');
@@ -346,9 +393,11 @@ function frame(){
   // ленты
   let zc=force||ringToStrips(rgb);
   zc=zc.map(c=>c.map(x=>Math.round(clamp(x*bri,0,255))));
-  if(now-lastSend>40){lastSend=now;zc.forEach((c,i)=>sendBle(i,c));}
+  if($('#outmode').value==='zones'&&!force&&curCand().id==='a3'){
+    if(now-lastSend>50){lastSend=now;ringToZones(rgb,bri).forEach((z,i)=>sendZones(i,z));}
+  }else if(now-lastSend>40){lastSend=now;zc.forEach((c,i)=>sendBle(i,c));}
   window.__tf={zc,t,locked:S.locked};
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Версия 4. Трек и сценарий уже внутри приложения.');
+log('Версия 5. Трек и сценарий уже внутри приложения.');
