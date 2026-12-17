@@ -308,8 +308,9 @@ function curCand(){
 }
 $('#proto').innerHTML='<option value="auto">Авто</option>'+CAND.map(c=>`<option value="${c.id}">${c.label}</option>`).join('')+'<option value="raw">Свой шаблон (hex)</option>';
 async function writeAll(o,pk,resp){
-  for(const d of pk){
-    try{if(resp&&o.chr.properties.write)await o.chr.writeValueWithResponse(d);else if(o.chr.properties.writeWithoutResponse)await o.chr.writeValueWithoutResponse(d);else await o.chr.writeValue(d);}catch(e){o.last='';throw e;}
+  for(let k=0;k<pk.length;k++){const d=pk[k];
+    // длинный кадр: части без подтверждения, последнюю — с подтверждением (так не копится очередь)
+    try{if(resp&&k===pk.length-1&&o.chr.properties.write)await o.chr.writeValueWithResponse(d);else if(o.chr.properties.writeWithoutResponse)await o.chr.writeValueWithoutResponse(d);else await o.chr.writeValue(d);}catch(e){o.last='';throw e;}
   }
 }
 /* длинная команда -> пакеты транспорта LEDnetWF (как в приложении ZENGGE):
@@ -448,4 +449,4 @@ function frame(){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Версия 8. Трек и сценарий уже внутри приложения.');
+log('Версия 9. Трек и сценарий уже внутри приложения.');
