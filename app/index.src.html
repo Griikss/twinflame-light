@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Twin Flame Light</title>
+<style>
+:root{--black:#0B0B0C;--ruby:#C8102E;--ember:#FF5A1F;--amber:#FF9E1B;--spark:#FFD23F;--grey:#8A8A8F}
+*{box-sizing:border-box}
+body{margin:0;background:var(--black);color:#fff;font:16px/1.45 -apple-system,Inter,Roboto,sans-serif;padding:16px 16px 60px;max-width:640px;margin-inline:auto}
+h1{font:400 24px Georgia,serif;letter-spacing:.28em;margin:4px 0 0}
+.sub{color:var(--grey);font-size:11px;letter-spacing:.2em;text-transform:uppercase;margin-bottom:12px}
+h2{font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:var(--ember);margin:20px 0 8px}
+.card{background:#141415;border:1px solid #232325;border-radius:10px;padding:12px}
+button{background:var(--ruby);color:#fff;border:0;border-radius:8px;padding:13px 16px;font-size:16px;font-weight:600;width:100%;margin:5px 0;display:block}
+button.sec{background:#26262a}
+.big{padding:22px;font-size:22px;letter-spacing:.08em}
+.row{display:flex;gap:8px}.row>*{flex:1}
+select,input[type=range],input[type=text]{width:100%;margin:6px 0}
+select,input[type=text]{background:#26262a;color:#fff;border:0;border-radius:8px;padding:12px;font-size:16px}
+#prev{width:100%;max-width:340px;aspect-ratio:1;height:auto;margin:0 auto;border-radius:8px;background:#000;display:block}
+#status{font-size:20px;margin:6px 0}
+.muted{color:var(--grey);font-size:13px}
+#log{font:12px/1.4 ui-monospace,monospace;color:#b8b8bd;white-space:pre-wrap;max-height:240px;overflow:auto}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#444;margin-right:8px}
+.on{background:var(--amber)}
+#meter{height:8px;background:#26262a;border-radius:4px;overflow:hidden;margin:6px 0}
+#meterBar{height:100%;width:0;background:var(--amber);transition:width .08s}
+details{margin-top:10px}summary{color:var(--grey);padding:8px 0}
+</style>
+</head>
+<body>
+<h1>TWIN FLAME</h1>
+<div class="sub">Light control · feel the heat</div>
+<canvas id="prev" width="460" height="460"></canvas>
+<div class="muted" id="secName" style="margin-top:6px"></div>
+
+<h2>1 · Ленты</h2>
+<div class="card">
+  <div class="row"><button class="sec" id="c0">Лента 1</button><button class="sec" id="c1">Лента 2</button></div>
+  <div id="bleInfo" class="muted">Приложение ZENGGE должно быть полностью закрыто. Без лент шоу всё равно покажется на экране.</div>
+</div>
+
+<h2>2 · Шоу</h2>
+<div class="card">
+  <button class="big" id="arm">СЛУШАТЬ</button>
+  <div id="status"><span class="dot" id="dot"></span><span id="st">Не запущено</span></div>
+  <div id="meter"><div id="meterBar"></div></div>
+  <div class="muted" id="conf">Музыка не нужна как файл: трек уже внутри приложения.</div>
+  <div class="row"><button class="sec" id="demo">Шоу с начала (без микрофона)</button>
+  <select id="jump"></select></div>
+</div>
+
+<details><summary>Настройки</summary>
+<div class="card">
+  <div class="muted">Опережение (задержка Bluetooth): <span id="leadV">150</span> мс</div>
+  <input id="lead" type="range" min="0" max="600" step="10" value="150">
+  <div class="muted">Яркость: <span id="briV">100</span>%</div>
+  <input id="bri" type="range" min="10" max="100" step="5" value="100">
+  <div class="muted">Кольцо ↔ ленты</div>
+  <select id="swap"><option value="0">Лента 1 — первая половина кольца</option><option value="1">Лента 2 — первая половина кольца</option></select>
+  <select id="rev"><option value="0">Направление: как есть</option><option value="1">Направление: развернуть</option></select>
+  <div class="muted">Сдвиг кольца: <span id="offV">0</span>°</div>
+  <input id="off" type="range" min="0" max="355" step="5" value="0">
+  <div class="muted">Протокол ленты</div>
+  <select id="proto"><option value="auto">Авто (по найденным характеристикам)</option><option value="elk">ELK-BLEDOM (7E 07 05 03 RR GG BB 10 EF)</option><option value="triones">Triones/Magic (56 RR GG BB 00 F0 AA)</option><option value="raw">Свой шаблон (hex)</option></select>
+  <input id="rawTpl" type="text" placeholder="например 7e070503RRGGBB10ef">
+  <button class="sec" id="testCol">Тест цветов (красный/зелёный/синий)</button>
+  <button class="sec" id="testDir">Тест направления: лента 1 красная, лента 2 синяя</button>
+</div></details>
+
+<h2>Журнал</h2>
+<div class="card"><div id="log"></div><button class="sec" id="copyLog">Скопировать журнал</button></div>
+
+<script>
+'use strict';
+/*DSP*/
+</script>
+<script>
+/*ENGINE*/
+</script>
+<script>
+'use strict';
+const TRACK=/*TRACKJSON*/;
+const FEAT=/*FEAT*/;
+/*MAIN*/
+</script>
+</body>
+</html>
