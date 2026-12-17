@@ -340,6 +340,7 @@ function segPackets(P,type){
 }
 /* картинка по всем точкам ленты (A3 «static colourful»): 59 LH LL {R G B}×N NH NL режим скорость направление сумма */
 function frame59(list,mode=1,speed=100,dir=1){
+  list=list.slice();limitCurrent([list]);
   const n=list.length,len=3*n+9,P=[0x59,(len>>8)&255,len&255];
   for(const c of list)P.push(c[0]&255,c[1]&255,c[2]&255);
   P.push((n>>8)&255,n&255,mode,speed,dir);P.push(sumb(P));
@@ -436,7 +437,7 @@ $('#testDir').onclick=()=>runTest([[[255,0,0],[0,0,255]],[[0,0,0],[0,0,0]]]);
 $('#copyLog').onclick=async()=>{try{await navigator.clipboard.writeText(logEl.textContent);log('Журнал скопирован.');}catch(e){log('Не удалось скопировать: выделите текст журнала вручную.');}};
 
 /* ---------- настройки: сохранение ---------- */
-const SET=['lead','bri','swap','rev','off','proto','rawTpl','outmode3','seg','pts','fps','wmode','ledpal','fixPts'];
+const SET=['lead','bri','swap','rev','off','proto','rawTpl','outmode3','seg','pts','fps','wmode','ledpal','fixPts','amps'];
 try{const s=JSON.parse(localStorage.tfset||'{}');SET.forEach(k=>{if(s[k]!==undefined)$('#'+k).value=s[k];});}catch(e){}
 function syncLabels(){$('#leadV').textContent=$('#lead').value;$('#briV').textContent=$('#bri').value;$('#offV').textContent=$('#off').value;$('#fpsV').textContent=$('#fps').value;}
 SET.forEach(k=>$('#'+k).addEventListener('input',()=>{syncLabels();try{localStorage.tfset=JSON.stringify(Object.fromEntries(SET.map(k=>[k,$('#'+k).value])));}catch(e){}}));
@@ -463,7 +464,16 @@ function ringToPix(t,bri){
     const z=j<n[0]?0:1,k=z?j-n[0]:j;
     zs[z][k]=[Math.round(clamp(f[i*3]*bri,0,255)),Math.round(clamp(f[i*3+1]*bri,0,255)),Math.round(clamp(f[i*3+2]*bri,0,255))];
   }
+  limitCurrent(zs);
   return sw?[zs[1],zs[0]]:zs;
+}
+/* ограничение тока: WS2812B берёт до ~20 мА на каждый канал при 255. Повербанк даёт около 2–3 А,
+   поэтому кадр, который потянет больше заданного, приглушаем целиком (форма картинки остаётся) */
+function limitCurrent(zs){
+  const A=+$('#amps').value||0;if(!A)return;
+  for(const z of zs){let sum=0;for(const c of z)if(c)sum+=c[0]+c[1]+c[2];
+    const amps=sum/255*0.02+z.length*0.001;
+    if(amps>A){const k=Math.max(0,(A-z.length*0.001))/(amps-z.length*0.001);for(let q=0;q<z.length;q++){const c=z[q];if(c)z[q]=[Math.round(c[0]*k),Math.round(c[1]*k),Math.round(c[2]*k)];}}}
 }
 /* ---------- главный цикл ---------- */
 const cv=$('#prev'),g=cv.getContext('2d');
@@ -497,4 +507,4 @@ function frame(){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Версия 12. Трек и сценарий уже внутри приложения.');
+log('Версия 13. Трек и сценарий уже внутри приложения.');

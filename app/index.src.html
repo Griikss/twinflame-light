@@ -78,6 +78,8 @@ details{margin-top:10px}summary{color:var(--grey);padding:8px 0}
   <input id="pts" type="text" placeholder="авто" inputmode="numeric">
   <div class="muted">Скорость кадров: <span id="fpsV">20</span> в секунду</div>
   <input id="fps" type="range" min="5" max="40" step="1" value="20">
+  <div class="muted">Ограничение тока на одну ленту (защищает повербанк от отключения)</div>
+  <select id="amps"><option value="2">2 А (повербанк, рекомендуется)</option><option value="1.5">1,5 А (слабый повербанк)</option><option value="3">3 А (мощный повербанк)</option><option value="5">5 А (сетевой блок питания)</option><option value="0">без ограничения</option></select>
   <div class="muted">Цвета на лентах</div>
   <select id="ledpal"><option value="deep">глубокие (для светодиодов: красный и жёлтый без «соломы»)</option><option value="vivid">как в превью</option></select>
   <div class="muted">Отправка кадров</div>
