@@ -409,71 +409,107 @@ function trackTime(now){return S.locked?now/1000+S.offset+lead():null;}
 function setStatus(txt,on){$('#st').textContent=txt;$('#dot').className='dot'+(on?' on':'');}
 const tEnd=(p,W)=>(p+W-1)*HOPS+N/TR.sr;
 
+function globalSearch(wins){
+  // поиск по всему треку; окно должно быть целиком музыкой (без тихого хвоста до её начала)
+  const n=hist.length;let found=null,info='';
+  for(const [W,minScore,minGap] of wins){
+    if(n<W)continue;
+    let mean=0,mn=1e9;for(let i=n-W;i<n;i++){mean+=hist[i].tot/W;if(hist[i].tot<mn)mn=hist[i].tot;}
+    if(mn<mean-22)continue;
+    const r=matchWindow(W,0,TR.T-W);if(!r)continue;
+    info+=` · ${(W*HOPS).toFixed(0)}с ${r.score.toFixed(2)}/${r.second.toFixed(2)}`;
+    if(r.score>=minScore&&r.score-r.second>=minGap){found={p:r.p,W,score:r.score};break;}
+  }
+  return{found,info};
+}
 function onLive(frame,now){
   if(!S.armed||S.demo)return;
-  // уровень сигнала
-  let s2=0;for(let i=0;i<frame.length;i+=8)s2+=frame[i]*frame[i];
+  let s2=0,pk=0;for(let i=0;i<frame.length;i+=8){s2+=frame[i]*frame[i];const a=Math.abs(frame[i]);if(a>pk)pk=a;}
   const rms=Math.sqrt(s2/(frame.length/8)),db=20*Math.log10(rms+1e-9);
-  S.level=db;S.frames++;S.peak=Math.max(S.peak||0,...[0,64,128,192,256,320].map(k=>Math.abs(frame[frame.length-1-k])));
+  S.level=db;S.frames++;S.peak=Math.max(S.peak||0,pk);
   if(db<-55)S.quiet++;else S.quiet=0;
-  const v=new Float32Array(NB);feat(frame,0,v,0);
-  v.tot=db;
+  const v=new Float32Array(NB);feat(frame,0,v,0);v.tot=db;
   if(S.frames<3)return;
   hist.push(v);if(hist.length>HIST)hist.shift();
+  const n=hist.length;
+  const warn=()=>{const w=S.quiet>40?' · ТИХО: поднесите ближе или добавьте громкость':(S.peak>0.98?' · СЛИШКОМ ГРОМКО: отодвиньте телефон':'');S.peak=0;return w;};
+
+  /* быстрый старт: заметный рост громкости -> сразу запускаем шоу с начала (потом проверяем и поправляем по звуку) */
+  if(!S.locked&&n>=30){
+    let base=1e9;for(let i=n-30;i<n-8;i++)base=Math.min(base,hist[i].tot);
+    let rec=0;for(let i=n-8;i<n;i++)rec+=hist[i].tot/8;
+    if(rec-base>=14&&rec>-50&&now-(S.lostAt||-1e9)>4000){
+      S.locked=true;S.tent=true;S.tentAt=now;S.offset=.8-now/1000;S.lastGood=now;S.cand=null;S.candN=0;
+      log('Музыка началась (по громкости): запускаю шоу, проверяю по звуку…');setStatus('Музыка началась, проверяю…',true);
+    }
+  }
   if(S.frames%10!==0)return;
+
   if(!S.locked){
     let found=null,info='';
     // 1) музыка началась m кадров назад, трек с самого начала
     let bm=null;
-    for(const m of [24,32,40,56,72,100]){
-      // старт допустим только если перед музыкой было заметно тише (иначе это середина трека)
-      const n=hist.length;if(n<m+10)continue;
+    for(const m of [16,24,32,40,56,72,100]){
+      if(n<m+10)continue;
       let pre=0,cur=0;for(let i=0;i<10;i++)pre+=hist[n-m-10+i].tot/10;for(let i=n-m+4;i<n;i++)cur+=hist[i].tot/(m-4);
       if(cur-pre<10)continue;
       const r=matchWindow(m,0,0);if(r&&(!bm||r.score>bm.score))bm={...r,W:m};
     }
     if(bm){info=`старт ${bm.score.toFixed(2)}`;if(bm.score>=.45)found={off:tEnd(0,bm.W)-now/1000,score:bm.score,how:'с начала'};}
-    // 2) общий поиск по всему треку (если вошли в середину)
-    if(!found)for(const W of [60,100,160]){
-      const n=hist.length;if(n<W)continue;
-      // окно должно целиком состоять из музыки (без тихого хвоста до её начала)
-      let mean=0,mn=1e9;for(let i=n-W;i<n;i++){mean+=hist[i].tot/W;if(hist[i].tot<mn)mn=hist[i].tot;}
-      if(mn<mean-15)continue;
-      const r=matchWindow(W,0,TR.T-W);if(!r)continue;
-      info+=` · ${W*HOPS}с ${r.score.toFixed(2)}/${r.second.toFixed(2)}`;
-      if(r.score>=.35&&r.score-r.second>=.07){found={off:tEnd(r.p,W)-now/1000,score:r.score,how:'в середине'};break;}
-    }
-    const warn=S.quiet>40?' · ТИХО: поднесите ближе или добавьте громкость':(S.peak>0.98?' · СЛИШКОМ ГРОМКО: отодвиньте телефон':'');S.peak=0;
-    $('#conf').textContent=`Слышу ${db.toFixed(0)} дБ · Похожесть на трек: `+info+warn;
+    // 2) поиск по всему треку (если вошли в середину)
+    if(!found){const g=globalSearch([[30,.55,.15],[40,.42,.1],[60,.33,.07],[100,.3,.06],[160,.28,.05]]);info+=g.info;
+      if(g.found)found={off:tEnd(g.found.p,g.found.W)-now/1000,score:g.found.score,how:'в середине'};}
+    $('#conf').textContent=`Слышу ${db.toFixed(0)} дБ · Похожесть на трек: `+info+warn();
     if(S.frames%100===0)log(`слышу ${db.toFixed(0)} дБ, кадров ${S.frames}, ${info||'ещё мало звука'}`);
     if(found){
       const need=found.how==='с начала'?1:2;
       if(S.cand!==null&&Math.abs(S.cand-found.off)<.4&&(S.candN=(S.candN||0)+1)>=need){
-        S.locked=true;S.offset=found.off;S.lastGood=now;S.jump=0;window.__lockAt=now;
-        log(`Нашёл трек (${found.how}): позиция ${(S.offset+now/1000).toFixed(1)} с, сходство ${found.score.toFixed(2)}`);
-        setStatus('Свет идёт по сценарию',true);
+        S.locked=true;S.tent=false;S.offset=found.off;S.lastGood=now;S.jump=0;
+        log(`Нашёл трек (${found.how}): позиция ${(S.offset+now/1000).toFixed(1)} с, сходство ${found.score.toFixed(2)}`);setStatus('Свет идёт по сценарию',true);
       }
       if(S.cand===null||Math.abs(S.cand-found.off)>=.4)S.candN=0;
       S.cand=found.off;
     }else{S.cand=null;S.candN=0;}
-  }else if(S.frames%20===0){
-    const exp=Math.round((trackTime(now)-lead()-N/TR.sr)/HOPS)-59;
-    const r=matchWindow(60,exp-30,exp+30);
+    return;
+  }
+
+  /* уже идём по сценарию: сверяем позицию */
+  const exp=Math.round((trackTime(now)-lead()-N/TR.sr)/HOPS)-59;
+  let okLocal=false;
+  if(n>=40){
+    const W=S.tent?40:60,e2=Math.round((trackTime(now)-lead()-N/TR.sr)/HOPS)-(W-1);
+    const r=matchWindow(Math.min(W,n),S.tent?e2-80:e2-40,S.tent?e2+80:e2+40);
     if(r){
-      $('#conf').textContent=`Сходство ${r.score.toFixed(2)}`;
-      if(r.score>=.25){
-        S.lastGood=now;
-        const off=tEnd(r.p,60)-now/1000,d=off-S.offset;
-        if(Math.abs(d)<.3){S.offset+=d*.2;S.jump=0;}
+      $('#conf').textContent=`Сходство ${r.score.toFixed(2)}${S.tent?' (проверяю)':''}`+warn();
+      const thr=S.tent?.35:.22;
+      if(r.score>=thr){
+        okLocal=true;S.lastGood=now;
+        const off=tEnd(r.p,Math.min(W,n))-now/1000,d=off-S.offset;
+        if(S.tent){S.offset=off;S.tent=false;log('Подтвердил по звуку, позиция',(off+now/1000).toFixed(1),'с');setStatus('Свет идёт по сценарию',true);}
+        else if(Math.abs(d)<.3){S.offset+=d*.2;S.jump=0;}
         else{
-          if(S.jumpTo!==undefined&&Math.abs(S.jumpTo-off)<.2)S.jump++;else S.jump=1;
-          S.jumpTo=off;if(S.jump>=4){S.offset=off;S.jump=0;log('Подстроил позицию на',d.toFixed(2),'с');}
+          if(S.jumpTo!==undefined&&Math.abs(S.jumpTo-off)<.25)S.jump++;else S.jump=1;
+          S.jumpTo=off;if(S.jump>=3){S.offset=off;S.jump=0;log('Подстроил позицию на',d.toFixed(2),'с');}
         }
-      }else if(now-S.lastGood>12000)loseLock('музыка пропала');
+      }
     }
   }
+  if(!okLocal){
+    const quietFor=now-S.lastGood;
+    if(S.tent&&now-S.tentAt>9000){S.locked=false;S.tent=false;S.lostAt=now;S.cand=null;setStatus('Слушаю… (это была не она)',false);log('Ложный старт: звук не похож на трек, жду снова.');return;}
+    // долго нет совпадения рядом с ожидаемым местом: ищем по всему треку и перескакиваем, если уверены
+    if(!S.tent&&quietFor>4000){
+      const g=globalSearch([[60,.4,.1],[100,.35,.08],[160,.3,.06]]);
+      if(g.found){
+        const off=tEnd(g.found.p,g.found.W)-now/1000;
+        if(S.reTo!==undefined&&Math.abs(S.reTo-off)<.4){S.reN++;}else S.reN=1;S.reTo=off;
+        if(S.reN>=2){S.offset=off;S.lastGood=now;S.reN=0;log('Снова нашёл позицию:',(off+now/1000).toFixed(1),'с, сходство',g.found.score.toFixed(2));}
+      }
+    }
+    if(S.quiet>400)loseLock('музыка пропала');
+  }
 }
-function loseLock(why){S.locked=false;S.cand=null;hist=[];S.frames=0;setStatus('Слушаю… ('+why+')',false);log('Сопровождение прервано:',why);}
+function loseLock(why){S.locked=false;S.tent=false;S.cand=null;S.lostAt=performance.now();setStatus('Слушаю… ('+why+')',false);log('Сопровождение прервано:',why);}
 
 /* ---------- микрофон ---------- */
 let node=null,stream=null,wake=null;
@@ -622,7 +658,7 @@ function frame(){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-log('Версия 2. Трек и сценарий уже внутри приложения.');
+log('Версия 3. Трек и сценарий уже внутри приложения.');
 
 </script>
 </body>
